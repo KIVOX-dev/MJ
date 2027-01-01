@@ -31,6 +31,16 @@ const memStore = (): MessageStore => {
   };
 };
 
+describe('reply formatting', () => {
+  const ask = (content: string, markdown: boolean) =>
+    new Agent({ ai: { chat: async () => ({ content, toolCalls: [] }) as never }, store: memStore(), registry: new ToolRegistry(), timezone: 'Asia/Kolkata', markdown }).respond('plan', { channel: 'telegram', chatId: '1' });
+  it('keeps Markdown in business chats and plain text everywhere else', async () => {
+    expect(await ask('### Monday\n- **Calls:** two', true)).toBe('Here it is, Sir.\n\n### Monday\n- **Calls:** two');
+    expect(await ask('Your plan:\n\n### Monday', true)).toBe('Sir, your plan:\n\n### Monday');
+    expect(await ask('### Monday\n- **Calls:** two', false)).not.toMatch(/[#*]/);
+  });
+});
+
 describe('GrowaLabs knowledge', () => {
   let dir: string;
   beforeAll(async () => {

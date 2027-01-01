@@ -29,8 +29,49 @@ DOMPurify.addHook('afterSanitizeAttributes', (n) => {
   }
 });
 
+const BULLET = /^\s*[•●▪]\s*(.+)$/;
+const DASH = /^\s*[–—]\s+(.+)$/;
+
+/**
+ * Plain-text replies mark items with "•" and "–", which Markdown does not know, so everything ran together.
+ * This turns them into real lists, and a "•" line that has "–" lines under it into a heading.
+ */
+export function tidyLists(text: string): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let code = false;
+  let list = false;
+  lines.forEach((line, i) => {
+    if (/^\s*```/.test(line)) code = !code;
+    const bullet = code ? null : BULLET.exec(line);
+    const dash = code ? null : DASH.exec(line);
+    if (bullet || dash) {
+      const next = lines.slice(i + 1).find((l) => l.trim()) ?? '';
+      const last = out.at(-1);
+      if (bullet && DASH.test(next)) {
+        if (last?.trim()) out.push('');
+        out.push(`### ${bullet[1]!.replace(/:\s*$/, '')}`, '');
+        list = false;
+        return;
+      }
+      // items stay together in one list, without empty lines between them
+      while (list && out.at(-1) === '') out.pop();
+      if (!list && last?.trim()) out.push('');
+      out.push(`- ${(bullet ?? dash)![1]}`);
+      list = true;
+      return;
+    }
+    if (line.trim()) {
+      if (list && out.at(-1)?.startsWith('- ')) out.push(''); // text after a list is a new paragraph
+      list = false;
+    }
+    out.push(line);
+  });
+  return out.join('\n');
+}
+
 export function renderMarkdown(text: string): string {
-  const html = marked.parse(text, { async: false, breaks: true }) as string;
+  const html = marked.parse(tidyLists(text), { async: false, breaks: true }) as string;
   return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'script', 'iframe', 'object', 'embed', 'form', 'input'], FORBID_ATTR: ['style', 'srcset'] });
 }
 

@@ -16,12 +16,23 @@ chats and memories without a mode count as personal.
 Recordings made in MJ use about 14 MB per hour. An Atlas free cluster holds 512 MB in total, so delete old meetings, or upgrade, when it fills up.
 Uploaded files are stored as they are and can be much larger (limit: 200 MB per meeting).
 
-## Transcription service (`transcriber/`)
+## Transcription (default: inside MJ)
+
+There is one server: `mj`. It cuts a recording into 5-minute clips with ffmpeg and sends them to Groq's Whisper (`whisper-large-v3`, then
+`whisper-large-v3-turbo`) with the keys in `GROQ_API_KEYS`. Nothing else has to be configured.
+
+- **Privacy:** recordings leave the server and go to Groq. The consent box in the app says so.
+- **Cost:** it uses the Groq account's speech allowance. On a paid Groq plan, transcription is charged by Groq.
+- **Limits:** when the allowance is used up, MJ waits and continues. Finished clips are saved, also across restarts.
+- **Speakers:** Whisper does not tell voices apart. Every line starts as "Unknown speaker"; add and assign speakers by hand.
+- Measured in the MJ image (1 CPU, synthetic English speech): 6 minutes of audio in about 13 s; cutting 102 minutes took 129 s; 136 MB peak memory.
+
+## Optional: separate transcription server (`transcriber/`), not used
 
 Runs faster-whisper (the engine inside WhisperX) and sherpa-onnx for speakers. Free, no API, no Hugging Face token.
 WhisperX itself was not used: it adds PyTorch and several large models, and has no default alignment model for Tamil.
 
-It must be a **second AppSail service** in the same Catalyst project, so that it can never take memory from MJ.
+If it is ever used, it must be a **second AppSail service** in the same Catalyst project, so that it can never take memory from MJ.
 
 ```bash
 cd transcriber
@@ -42,7 +53,7 @@ In the Catalyst console, for `mj-transcriber`: memory **2048 MB**, maximum insta
 | `HOTWORDS` | mj-transcriber, optional | names the engine should know, separated by commas |
 | `CPU_THREADS`, `BEAM_SIZE`, `WINDOW_SEC`, `SPEAKER_THRESHOLD` | mj-transcriber, optional | tuning |
 
-`GET /health` on MJ shows `"transcriber": true` when it is configured. Without these settings MJ works as before, and recordings wait in the queue.
+`GET /health` on MJ shows `"transcriber": "separate server"` when it is configured, otherwise `"speech service"`. Without these settings MJ transcribes by itself, as described above.
 
 The AI models are the existing `GROQ_MODELS` chain: `openai/gpt-oss-120b`, then `qwen/qwen3.8-27b`, then `openai/gpt-oss-20b`.
 

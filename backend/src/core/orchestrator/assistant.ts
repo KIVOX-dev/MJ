@@ -157,6 +157,8 @@ export class Agent {
       memory?: { recall(query: string): Promise<string[]> };
       /** Models that can read images; used only for turns that include a photo. */
       visionModels?: string[];
+      /** Replies keep their Markdown, for chats that are only read in the web app. Telegram and WhatsApp need plain text. */
+      markdown?: boolean;
       /** Replaces the personal system prompt (Business Mode). */
       buildPrompt?: (input: PromptInput) => Promise<string>;
       now?: () => Date;
@@ -226,7 +228,13 @@ export class Agent {
 
       for (let step = 0; step < MAX_STEPS; step++) {
         const res = await ai.chat(messages, { tools: specs, ...(hasPhoto && this.deps.visionModels?.length ? { models: this.deps.visionModels } : {}) });
-        if (!res.toolCalls.length) return res.content ? addressSir(toPlainChat(res.content)) : AI_FAILURE_REPLY;
+        if (!res.toolCalls.length) {
+          if (!res.content) return AI_FAILURE_REPLY;
+          if (!this.deps.markdown) return addressSir(toPlainChat(res.content));
+          // a reply that opens with a heading, list or table must not get "Sir," glued onto that line
+          const text = res.content.trim();
+          return /^[A-Za-z]/.test(text) || /\bsir\b/i.test(text) ? addressSir(text) : `Here it is, Sir.\n\n${text}`;
+        }
 
         messages.push({ role: 'assistant', content: res.content, tool_calls: res.toolCalls });
         for (const call of res.toolCalls) {

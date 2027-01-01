@@ -56,6 +56,7 @@ import { GridFsAudioStore } from './modules/business/audio.store';
 import { BusinessService } from './modules/business/business.service';
 import { MeetingProcessor } from './modules/business/processor';
 import { HttpTranscriber } from './modules/business/transcriber.client';
+import { SpeechServiceTranscriber } from './modules/business/speech.transcriber';
 import { registerBusinessTools } from './modules/business/business.tools';
 import { registerVideoTools } from './modules/business/video.tools';
 import { businessRouter } from './routes/business.routes';
@@ -166,9 +167,12 @@ async function main() {
       memory: businessMemory,
       visionModels: config.groq.visionModels,
       buildPrompt: businessPrompt(knowledge, config.ownerName),
+      markdown: true, // business chats are only read in the web app
     }).respond;
-  const transcriber = config.transcriber ? new HttpTranscriber(config.transcriber.url, config.transcriber.secret) : undefined;
-  if (!transcriber) logger.warn('TRANSCRIBER_URL / TRANSCRIBER_SECRET not set: meeting recordings are saved and wait in the queue');
+  // Meetings are transcribed inside MJ with the speech service it already uses. A separate transcription server is used only if one is configured.
+  const transcriber = config.transcriber
+    ? new HttpTranscriber(config.transcriber.url, config.transcriber.secret)
+    : new SpeechServiceTranscriber({ apiKeys: config.groq.apiKeys, open: (id, segment) => business.openAudio(id, segment) });
   const processor = new MeetingProcessor({ ai: groq, transcriber });
   // Its own loop: a long transcription must never hold up reminders or the news.
   let processing = false;
@@ -451,7 +455,7 @@ Reply "stop reminders" to stop these.` : text);
       newsAlerts: !!alerts,
       push: push.enabled,
       business: true,
-      transcriber: !!transcriber,
+      transcriber: config.transcriber ? 'separate server' : 'speech service',
       images: imageProviders.map((p) => p.name).join('+'),
       speech: config.sarvamKeys.length ? `sarvam(${config.sarvamKeys.length} key${config.sarvamKeys.length > 1 ? 's' : ''})+whisper` : 'whisper',
     }),

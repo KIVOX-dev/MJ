@@ -501,7 +501,7 @@ function NewMeeting({ settings, clientId, onCreated }: { settings: Settings; cli
       </div>
       <label className="check consent">
         <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-        <span>Everyone in this meeting has been told that it is recorded and transcribed, and has agreed.</span>
+        <span>Everyone in this meeting has been told that it is recorded, and that the recording is sent to an outside speech service to be written down, and has agreed.</span>
       </label>
       <Err text={error || clients.error} />
       <input ref={fileRef} type="file" hidden accept="audio/*,.mp3,.m4a,.wav,.webm,.ogg,.opus,.flac,.aac" onChange={(e) => upload(e.target.files?.[0])} />
