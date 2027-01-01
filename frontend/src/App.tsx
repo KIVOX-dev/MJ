@@ -707,7 +707,7 @@ export function App() {
           </div>
         ) : (
           <div className="pill-input">
-            <input ref={fileRef} type="file" hidden multiple accept="image/*,application/pdf,text/plain,.pdf,.txt" onChange={(e) => void addFiles(e.target.files)} />
+            <input ref={fileRef} type="file" hidden multiple accept="image/*,application/pdf,text/plain,.pdf,.txt,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(e) => void addFiles(e.target.files)} />
             <button type="button" className="attach" aria-label="Attach photos or files" disabled={busy || blocked || transcribing || files.length >= MAX_FILES} onClick={() => fileRef.current?.click()}>
               <Paperclip size={20} />
             </button>

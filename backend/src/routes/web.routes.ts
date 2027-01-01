@@ -4,7 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { logger } from '../utils/logger';
 import type { DocumentInput, ImageInput, Responder } from '../core/orchestrator/assistant';
-import { extractPdfText, extractPlainText } from '../utils/pdf';
+import { extractPdfText, extractPlainText, extractWordText, isWord } from '../utils/pdf';
 import type { EmailController } from '../modules/communication-manager/email/email.tools';
 import type { AskForm } from '../core/tool-registry/ask.tool';
 import { DEFAULT_VOICE, TTS_MAX_CHARS, TtsTermsRequired, VOICE_IDS, type Speech } from '../core/ai-engine/speech';
@@ -78,6 +78,7 @@ async function readAttachments(list: Array<z.infer<typeof attachmentSchema>>): P
     const buf = Buffer.from(a.data, 'base64');
     if (!buf.length) throw new BadAttachment(`"${a.name}" is empty.`);
     const isPdf = a.mime === 'application/pdf' || /\.pdf$/i.test(a.name);
+    const word = isWord(a.mime, a.name);
     const isText = /^text\/plain/i.test(a.mime) || /\.txt$/i.test(a.name);
     if (/^image\//i.test(a.mime)) {
       const mime = isJpeg(buf) ? 'image/jpeg' : isPng(buf) ? 'image/png' : undefined;
@@ -85,10 +86,10 @@ async function readAttachments(list: Array<z.infer<typeof attachmentSchema>>): P
       if (buf.length > MAX_PHOTO_BYTES) throw new BadAttachment(`"${a.name}" is too large. Please send a smaller photo.`);
       images.push({ mime, data: buf });
       labels.push(`photo ${a.name}`);
-    } else if (isPdf || isText) {
+    } else if (isPdf || word || isText) {
       let doc;
       try {
-        doc = isPdf ? await extractPdfText(buf) : extractPlainText(buf);
+        doc = isPdf ? await extractPdfText(buf) : word ? await extractWordText(buf) : extractPlainText(buf);
       } catch (e) {
         throw new BadAttachment(`"${a.name}": ${(e as Error).message}.`.replace('..', '.'));
       }
@@ -96,7 +97,7 @@ async function readAttachments(list: Array<z.infer<typeof attachmentSchema>>): P
       documents.push({ name: a.name, text: doc.truncated ? `${doc.text}\n[... the rest of the document was cut off ...]` : doc.text });
       labels.push(a.name);
     } else {
-      throw new BadAttachment(`"${a.name}": I can read photos (JPEG/PNG), PDFs and text files.`);
+      throw new BadAttachment(`"${a.name}": I can read photos (JPEG/PNG), PDFs, Word (.docx) and text files.`);
     }
   }
   return { images, documents, labels };
@@ -191,7 +192,7 @@ export function webChatRouter(deps: WebChatDeps): Router {
       await chat.store.claimInbound(id, deps.ownerChatId, stored || text, 'text');
       // Reminders, memory and tools always act for the owner, whichever chat the message came from.
       const pictures: string[] = [];
-      const draftCards: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }> = [];
+      const draftCards: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string; formats: Array<'pdf' | 'word'> } }> = [];
       const fileCards: Array<{ name: string; path: string }> = [];
       const blocks: string[] = [];
       let form: AskForm | undefined;
@@ -200,7 +201,7 @@ export function webChatRouter(deps: WebChatDeps): Router {
         chatId: deps.ownerChatId,
         ...(raw.voice === true ? { voice: true } : { onForm: (f: AskForm) => void (form = f) }),
         ...(deps.getImage ? { onImage: (pid: string) => void pictures.push(pid) } : {}),
-        ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }) => void draftCards.push(d) } : {}),
+        ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string; formats: Array<'pdf' | 'word'> } }) => void draftCards.push(d) } : {}),
         ...(chat.mode === 'business' ? { onBlock: (b: string) => void blocks.push(b) } : {}),
         ...(deps.newspaper && chat.mode === 'personal' ? { onFile: (f: { name: string; path: string }) => void fileCards.push(f) } : {}),
       };
@@ -358,10 +359,11 @@ export function webChatRouter(deps: WebChatDeps): Router {
         res.status(400).json({ error: (err as Error).message.slice(0, 200) });
       }
     });
-    r.get('/api/email/:id/letterhead.pdf', async (req, res) => {
+    r.get(['/api/email/:id/letterhead.pdf', '/api/email/:id/letterhead.docx'], async (req, res) => {
+      const word = req.path.endsWith('.docx');
       try {
-        const f = await mail.letterhead(String(req.params.id));
-        res.setHeader('Content-Type', 'application/pdf');
+        const f = await mail.letterhead(String(req.params.id), word ? 'word' : 'pdf');
+        res.setHeader('Content-Type', word ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="${f.name.replace(/[^\w .-]/g, '_')}"`);
         res.setHeader('Cache-Control', 'no-store');
         res.send(f.data);

@@ -2,7 +2,7 @@ import { logger } from '../../../utils/logger';
 import type { AgentContext, Responder } from '../../../core/orchestrator/assistant';
 import type { EmailController } from '../email/email.tools';
 import type { MessageStore } from '../../../core/memory/message.store';
-import { MAX_DOC_BYTES, extractPdfText, extractPlainText } from '../../../utils/pdf';
+import { MAX_DOC_BYTES, extractPdfText, extractPlainText, extractWordText, isWord } from '../../../utils/pdf';
 import type { TelegramSender } from './telegram.client';
 
 export interface TelegramHandlerDeps {
@@ -100,12 +100,12 @@ export interface TgUpdate {
 }
 
 /** PDF or plain-text file the user sent (images sent as files are handled as photos). */
-function pickDocument(msg: NonNullable<TgUpdate['message']>): { fileId: string; name: string; kind: 'pdf' | 'text'; tooBig: boolean } | undefined {
+function pickDocument(msg: NonNullable<TgUpdate['message']>): { fileId: string; name: string; kind: 'pdf' | 'word' | 'text'; tooBig: boolean } | undefined {
   const d = msg.document;
   if (!d) return undefined;
   const name = d.file_name ?? 'document';
   const mime = d.mime_type ?? '';
-  const kind = mime === 'application/pdf' || /\.pdf$/i.test(name) ? 'pdf' : /^text\/plain/i.test(mime) || /\.txt$/i.test(name) ? 'text' : undefined;
+  const kind = mime === 'application/pdf' || /\.pdf$/i.test(name) ? 'pdf' : isWord(mime, name) ? 'word' : /^text\/plain/i.test(mime) || /\.txt$/i.test(name) ? 'text' : undefined;
   return kind ? { fileId: d.file_id, name, kind, tooBig: (d.file_size ?? 0) > MAX_DOC_BYTES } : undefined;
 }
 
@@ -145,13 +145,13 @@ export async function processTelegramUpdate(update: TgUpdate, deps: TelegramHand
     const fromId = String(msg.from.id);
     // Pictures the assistant generates while answering are sent right after the text reply.
     const generated: string[] = [];
-    const drafted: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }> = [];
+    const drafted: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string; formats: Array<'pdf' | 'word'> } }> = [];
     let wantsPaper = false;
     const rctx: AgentContext = {
       channel: 'telegram',
       chatId: fromId,
       ...(deps.getImage ? { onImage: (pid: string) => void generated.push(pid) } : {}),
-      ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }) => void drafted.push(d) } : {}),
+      ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string; formats: Array<'pdf' | 'word'> } }) => void drafted.push(d) } : {}),
       ...(deps.sendNewspaper ? { onFile: () => void (wantsPaper = true) } : {}),
     };
     const sendPaper = async () => {
@@ -162,10 +162,12 @@ export async function processTelegramUpdate(update: TgUpdate, deps: TelegramHand
     const sendDrafts = async () => {
       for (const d of drafted.splice(0)) {
         if (d.letterhead && deps.emailDrafts && deps.sender.sendDocument) {
-          const pdf = await deps.emailDrafts.letterhead(d.id).catch((e: Error) => void logger.warn({ err: { message: e.message } }, 'Could not make the letterhead preview'));
+          for (const format of d.letterhead.formats) {
+          const pdf = await deps.emailDrafts.letterhead(d.id, format).catch((e: Error) => void logger.warn({ err: { message: e.message } }, 'Could not make the letterhead preview'));
           if (pdf) await deps.sender.sendDocument(msg.chat.id, pdf.data, pdf.name).catch((e: Error) => logger.warn({ err: { message: e.message } }, 'Could not send the letterhead preview'));
+          }
         }
-        await deps.sender.sendText(msg.chat.id, `✉️ Draft email\n\nTo: ${d.to}\nSubject: ${d.subject}\n\n${d.body}${d.attachNewspaper ? '\n\n📎 Today\'s MJ TIMES (PDF) will be attached' : ''}${d.letterhead ? `\n\n📎 GrowaLabs letterhead PDF attached: ${d.letterhead.title}` : ''}`, {
+        await deps.sender.sendText(msg.chat.id, `✉️ Draft email\n\nTo: ${d.to}\nSubject: ${d.subject}\n\n${d.body}${d.attachNewspaper ? '\n\n📎 Today\'s MJ TIMES (PDF) will be attached' : ''}${d.letterhead ? `\n\n📎 GrowaLabs letterhead attached (${d.letterhead.formats.map((f) => (f === 'word' ? 'Word' : 'PDF')).join(' and ')}): ${d.letterhead.title}` : ''}`, {
           buttons: [
             { text: '✅ Send', data: `mail:send:${d.id}` },
             { text: '🗑 Discard', data: `mail:drop:${d.id}` },
@@ -244,7 +246,7 @@ export async function processTelegramUpdate(update: TgUpdate, deps: TelegramHand
       try {
         if (!deps.sender.downloadFile) throw new Error('downloads not supported');
         const file = await deps.sender.downloadFile(docInfo.fileId, MAX_DOC_BYTES);
-        extracted = docInfo.kind === 'pdf' ? await extractPdfText(file) : extractPlainText(file);
+        extracted = docInfo.kind === 'pdf' ? await extractPdfText(file) : docInfo.kind === 'word' ? await extractWordText(file) : extractPlainText(file);
       } catch (err) {
         logger.warn({ err: { message: (err as Error).message } }, 'Telegram document could not be read');
         await deps.sender.sendText(msg.chat.id, `Apologies, Sir. ${(err as Error).message}.`.replace('..', '.'));

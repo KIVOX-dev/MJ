@@ -84,7 +84,7 @@ export interface DraftData {
   subject: string;
   body: string;
   /** A PDF on the GrowaLabs letterhead goes with this email. */
-  letterhead?: { title: string };
+  letterhead?: { title: string; formats?: Array<'pdf' | 'word'> };
 }
 
 /** Questions from the assistant, answered by tapping options. */

@@ -65,7 +65,7 @@ describe('web chat attachments', () => {
   it('rejects things it cannot read, with a clear message and without calling the assistant', async () => {
     const { post, respond } = setup();
     const cases: Array<[object, RegExp]> = [
-      [{ query: 'x', attachments: [{ name: 'a.zip', mime: 'application/zip', data: b64('PK...') }] }, /photos \(JPEG\/PNG\), PDFs and text files/],
+      [{ query: 'x', attachments: [{ name: 'a.zip', mime: 'application/zip', data: b64('PK...') }] }, /photos \(JPEG\/PNG\), PDFs, Word \(.docx\) and text files/],
       [{ query: 'x', attachments: [{ name: 'fake.png', mime: 'image/png', data: b64('not an image at all') }] }, /JPEG and PNG/],
       [{ query: 'x', attachments: [{ name: 'broken.pdf', mime: 'application/pdf', data: b64('not a pdf') }] }, /not a valid PDF/],
       [{ query: 'x', attachments: [{ name: 'empty.txt', mime: 'text/plain', data: b64('   ') }] }, /no text/],

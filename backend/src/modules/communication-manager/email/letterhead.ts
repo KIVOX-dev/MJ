@@ -58,13 +58,13 @@ export function toMarkdown(text: string): string {
     .trim();
 }
 
-interface Run {
+export interface Run {
   text: string;
   bold: boolean;
 }
 
 /** Flattens inline Markdown to pieces of normal and bold text. */
-function runs(tokens: Token[] | undefined, bold = false): Run[] {
+export function runs(tokens: Token[] | undefined, bold = false): Run[] {
   const out: Run[] = [];
   for (const t of tokens ?? []) {
     if (t.type === 'br') out.push({ text: '\n', bold });
@@ -79,6 +79,12 @@ function runs(tokens: Token[] | undefined, bold = false): Run[] {
   return out.filter((r) => r.text);
 }
 const unescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+
+/** "GrowaLabs - <title>", safe as a file name. */
+export function fileTitle(title: string): string {
+  const safe = title.normalize('NFKD').replace(/[^\p{L}\p{M}\p{N} _-]+/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return `GrowaLabs - ${safe || 'Document'}`;
+}
 
 const assets = (...p: string[]) => path.join(process.cwd(), 'assets', ...p);
 
@@ -252,6 +258,5 @@ export async function renderLetterheadPdf(d: LetterDoc, o: Options = {}): Promis
   }
   out.setTitle(title);
   out.setAuthor('GrowaLabs');
-  const safe = title.normalize('NFKD').replace(/[^\p{L}\p{M}\p{N} _-]+/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
-  return { name: `GrowaLabs - ${safe || 'Document'}.pdf`, data: Buffer.from(await out.save()) };
+  return { name: `${fileTitle(title)}.pdf`, data: Buffer.from(await out.save()) };
 }

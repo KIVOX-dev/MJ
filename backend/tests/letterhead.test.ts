@@ -9,6 +9,7 @@ import { ToolRegistry } from '../src/core/tool-registry';
 import { registerEmailTools } from '../src/modules/communication-manager/email/email.tools';
 import { isPartialCopy, renderLetterheadPdf, replyToDocument, toMarkdown } from '../src/modules/communication-manager/email/letterhead';
 import { renderEmailHtml } from '../src/modules/communication-manager/email/template';
+import { extractWordText } from '../src/utils/pdf';
 import { webChatRouter } from '../src/routes/web.routes';
 
 // The letterhead artwork is kept out of the public repository, so a fresh clone does not have it.
@@ -46,7 +47,7 @@ withPaper('letterhead PDF', () => {
   it('is attached to a draft only when Sir taps Send, and can be looked at first', async () => {
     const { send, mail, cards, run } = setup();
     await run('draft_email', { to: 'a@example.com', subject: 'Summary', body: 'Attached.', letterhead_pdf: letter });
-    expect(cards[0]!.letterhead).toEqual({ title: 'Meeting Summary' });
+    expect(cards[0]!.letterhead).toEqual({ title: 'Meeting Summary', formats: ['pdf'] });
     expect(send).not.toHaveBeenCalled();
 
     const app = express().use(webChatRouter({ token: 'x'.repeat(32), ownerChatId: '1', emailDrafts: mail } as never));
@@ -60,6 +61,18 @@ withPaper('letterhead PDF', () => {
     expect(files.map((f) => f.name)).toEqual(['GrowaLabs - Meeting Summary.pdf']);
     expect(files[0]!.data.subarray(0, 5).toString()).toBe('%PDF-');
     await expect(mail.letterhead(cards[0]!.id)).rejects.toThrow(/expired/);
+  });
+
+  it('is a real Word file when asked for, and MJ can read Word files back', async () => {
+    const { send, run } = setup();
+    await run('email_me', { subject: 's', body: 'b', letterhead_pdf: { ...letter, formats: ['pdf', 'word'] } });
+    const files = send.mock.calls[0]![3] as Array<{ name: string; data: Buffer }>;
+    expect(files.map((f) => f.name)).toEqual(['GrowaLabs - Meeting Summary.pdf', 'GrowaLabs - Meeting Summary.docx']);
+    const { text } = await extractWordText(files[1]!.data);
+    expect(text).toContain('Budget');
+    expect(text).toContain('₹50,000');
+    expect(text).not.toContain('**');
+    await expect(extractWordText(Buffer.from('not a word file'))).rejects.toThrow(/could not read/);
   });
 
   it('goes with an email to Sir himself, and never appears when not asked for', async () => {

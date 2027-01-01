@@ -34,6 +34,22 @@ export async function extractPdfText(buf: Buffer, maxChars = MAX_DOC_CHARS): Pro
   return { text: text.slice(0, maxChars), pages: result.totalPages, truncated: text.length > maxChars };
 }
 
+/** A Word file (.docx), by its type or name. */
+export const isWord = (mime: string, name: string): boolean => /wordprocessingml/i.test(mime) || /\.docx$/i.test(name);
+
+/** Text of a Word file (.docx). Throws readable errors. */
+export async function extractWordText(buf: Buffer, maxChars = MAX_DOC_CHARS): Promise<ExtractedDoc> {
+  if (buf.length > MAX_DOC_BYTES) throw new Error('That Word file is too large (limit 10 MB)');
+  let raw: string;
+  try {
+    raw = (await (await import('mammoth')).extractRawText({ buffer: buf })).value;
+  } catch {
+    throw new Error('I could not read that Word file (it may be damaged or password-protected)');
+  }
+  const text = raw.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  return { text: text.slice(0, maxChars), pages: 1, truncated: text.length > maxChars };
+}
+
 /** Plain-text file: decoded as UTF-8, capped. */
 export function extractPlainText(buf: Buffer, maxChars = MAX_DOC_CHARS): ExtractedDoc {
   if (buf.length > MAX_DOC_BYTES) throw new Error('That file is too large (limit 10 MB)');

@@ -59,16 +59,19 @@ async function preparePhoto(file: File): Promise<Pending> {
 /** Turns a chosen file into something the server accepts, or throws a message to show to the user. */
 export async function prepareFile(file: File): Promise<Pending> {
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const isWord = /wordprocessingml/.test(file.type) || /\.docx$/i.test(file.name);
   const isText = file.type === 'text/plain' || /\.txt$/i.test(file.name);
   if (file.type.startsWith('image/')) return preparePhoto(file);
   if (isPdf) {
     if (file.size > MAX_PDF) throw new Error(`"${file.name}" is over 6 MB. Please choose a smaller PDF.`);
+  } else if (isWord) {
+    if (file.size > MAX_PDF) throw new Error(`"${file.name}" is over 6 MB. Please choose a smaller file.`);
   } else if (isText) {
     if (file.size > MAX_TEXT) throw new Error(`"${file.name}" is over 2 MB. Please choose a smaller file.`);
   } else {
-    throw new Error(`"${file.name}": I can read photos, PDFs and text files.`);
+    throw new Error(`"${file.name}": I can read photos, PDFs, Word (.docx) and text files.`);
   }
-  return { id: `f${Date.now()}-${n++}`, name: file.name, mime: isPdf ? 'application/pdf' : 'text/plain', data: await toBase64(file), size: file.size };
+  return { id: `f${Date.now()}-${n++}`, name: file.name, mime: isPdf ? 'application/pdf' : isWord ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'text/plain', data: await toBase64(file), size: file.size };
 }
 
 export const kb = (bytes: number) => (bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`);
