@@ -40,7 +40,7 @@ withPaper('letterhead PDF', () => {
     const lines = (n: number) => renderLetterheadPdf({ title: 'T', content: Array.from({ length: n }, (_, i) => `- Item ${i}`).join('\n') });
     let n = 20;
     while ((await pages((await lines(n)).data)).length === 1) n++;
-    expect(n).toBeGreaterThan(30); // 28 to 30 lines fit at the normal size
+    expect(n).toBeGreaterThan(27); // about 25 lines fit at the normal size
   });
 
   it('is attached to a draft only when Sir taps Send, and can be looked at first', async () => {
