@@ -87,12 +87,28 @@ export interface DraftData {
   letterhead?: { title: string };
 }
 
+/** Questions from the assistant, answered by tapping options. */
+export interface FormData {
+  questions: Array<{ question: string; options: string[]; multiple?: boolean }>;
+}
+
+const FORM = /```mj-form\n([\s\S]*?)\n```/g;
 const FENCE = /```mj-email\n([\s\S]*?)\n```/g;
 
 /** Splits a reply into its text and any email draft cards the assistant attached to it. */
-export function splitDrafts(text: string): { text: string; drafts: DraftData[] } {
+export function splitDrafts(text: string): { text: string; drafts: DraftData[]; form?: FormData } {
   const drafts: DraftData[] = [];
-  const rest = text.replace(FENCE, (_m, json: string) => {
+  let form: FormData | undefined;
+  const noForm = text.replace(FORM, (_m, json: string) => {
+    try {
+      const f = JSON.parse(json) as FormData;
+      if (f.questions.length && f.questions.every((q) => typeof q.question === 'string' && Array.isArray(q.options) && q.options.every((o) => typeof o === 'string'))) form = f;
+    } catch {
+      /* a damaged form is simply not shown */
+    }
+    return '';
+  });
+  const rest = noForm.replace(FENCE, (_m, json: string) => {
     try {
       const d = JSON.parse(json) as Partial<DraftData>;
       if (typeof d.id === 'string' && typeof d.to === 'string' && typeof d.subject === 'string' && typeof d.body === 'string') drafts.push(d as DraftData);
@@ -101,5 +117,5 @@ export function splitDrafts(text: string): { text: string; drafts: DraftData[] }
     }
     return '';
   });
-  return { text: rest.trim(), drafts };
+  return { text: rest.trim(), drafts, form };
 }

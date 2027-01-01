@@ -22,6 +22,7 @@ import {
 } from './api';
 import { renderMarkdown, setImageBase, splitDrafts } from './markdown';
 import { DraftCard } from './cards';
+import { AskCard } from './AskCard';
 import { VoiceMode } from './VoiceMode';
 import { ImageCreating, wantsImage, type Aspect } from './creating';
 import { MAX_FILES, prepareFile, type Pending } from './attach';
@@ -483,6 +484,8 @@ export function App() {
     put(activeId, (m) => m.filter((x) => x.role !== 'error'));
     void loadChat(activeId, settings);
   };
+  /** Only the newest form can be answered; older ones stay as a record. */
+  const lastId = messages.filter((m) => m.role !== 'error').at(-1)?.id;
   const empty = messages.length === 0 && !busy && !blocked;
 
   return (
@@ -585,6 +588,7 @@ export function App() {
                 {splitDrafts(m.text).drafts.map((d) => (
                   <DraftCard key={d.id} draft={d} settings={settings} />
                 ))}
+                {splitDrafts(m.text).form && <AskCard form={splitDrafts(m.text).form!} open={m.id === lastId && !busy} onSubmit={(t) => void send(t)} />}
                 <div className="meta">
                   <time>{clock(m.at)}</time>
                   <button className="act" aria-label="Copy" onClick={() => void copy(m)}>

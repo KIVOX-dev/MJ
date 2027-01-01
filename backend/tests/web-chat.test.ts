@@ -30,7 +30,7 @@ describe('web chat api', () => {
     const res = await request(app).post('/api/chat').set('Authorization', `Bearer ${TOKEN}`).send({ query: 'plan my day' });
     expect(res.status).toBe(200);
     expect(res.body.reply).toBe('Certainly, Sir.');
-    expect(respond).toHaveBeenCalledWith('plan my day', { channel: 'telegram', chatId: '555' });
+    expect(respond).toHaveBeenCalledWith('plan my day', { channel: 'telegram', chatId: '555', onForm: expect.any(Function) });
     const h = await request(app).get('/api/history').set('Authorization', `Bearer ${TOKEN}`);
     expect(h.body.messages).toEqual([
       { role: 'user', text: 'plan my day' },

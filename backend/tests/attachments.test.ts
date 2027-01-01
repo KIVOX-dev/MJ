@@ -44,7 +44,7 @@ describe('web chat attachments', () => {
     expect(res.status).toBe(200);
     const [text, ctx, images, docs] = respond.mock.calls[0]!;
     expect(text).toBe('What is this?');
-    expect(ctx).toEqual({ channel: 'telegram', chatId: '555' });
+    expect(ctx).toEqual({ channel: 'telegram', chatId: '555', onForm: expect.any(Function) });
     expect(images).toHaveLength(1);
     expect(images[0].mime).toBe('image/png');
     expect(Buffer.isBuffer(images[0].data)).toBe(true);

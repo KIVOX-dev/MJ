@@ -6,6 +6,7 @@ import { logger } from '../utils/logger';
 import type { DocumentInput, ImageInput, Responder } from '../core/orchestrator/assistant';
 import { extractPdfText, extractPlainText } from '../utils/pdf';
 import type { EmailController } from '../modules/communication-manager/email/email.tools';
+import type { AskForm } from '../core/tool-registry/ask.tool';
 import { DEFAULT_VOICE, TTS_MAX_CHARS, TtsTermsRequired, VOICE_IDS, type Speech } from '../core/ai-engine/speech';
 import type { MessageStore } from '../core/memory/message.store';
 import type { SessionRepo } from '../core/memory/session.repo';
@@ -193,10 +194,11 @@ export function webChatRouter(deps: WebChatDeps): Router {
       const draftCards: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }> = [];
       const fileCards: Array<{ name: string; path: string }> = [];
       const blocks: string[] = [];
+      let form: AskForm | undefined;
       const who = {
         channel: 'telegram' as const,
         chatId: deps.ownerChatId,
-        ...(raw.voice === true ? { voice: true } : {}),
+        ...(raw.voice === true ? { voice: true } : { onForm: (f: AskForm) => void (form = f) }),
         ...(deps.getImage ? { onImage: (pid: string) => void pictures.push(pid) } : {}),
         ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }) => void draftCards.push(d) } : {}),
         ...(chat.mode === 'business' ? { onBlock: (b: string) => void blocks.push(b) } : {}),
@@ -209,7 +211,8 @@ export function webChatRouter(deps: WebChatDeps): Router {
       // A draft becomes a card in the app (a fenced block it renders with Send / Discard buttons). Backticks are escaped so the text cannot break the fence.
       const cards = draftCards.map((d) => `\n\n\`\`\`mj-email\n${JSON.stringify(d).replace(/`/g, '\\u0060')}\n\`\`\``).join('');
       const fileFences = fileCards.map((f) => `\n\n\`\`\`mj-file\n${JSON.stringify(f).replace(/`/g, '\\u0060')}\n\`\`\``).join('');
-      const reply = answer + blocks.map((b) => `\n\n${b}`).join('') + pictures.map((pid) => `\n\n![Generated image](/api/images/${pid})`).join('') + fileFences + cards;
+      const formFence = form ? `\n\n\`\`\`mj-form\n${JSON.stringify(form).replace(/`/g, '\\u0060')}\n\`\`\`` : '';
+      const reply = answer + blocks.map((b) => `\n\n${b}`).join('') + pictures.map((pid) => `\n\n![Generated image](/api/images/${pid})`).join('') + fileFences + cards + formFence;
       await chat.store.saveOutbound(`out-${id}`, deps.ownerChatId, reply);
       if (chat.id && deps.sessions) {
         await deps.sessions.autoTitle(chat.id, text);

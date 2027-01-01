@@ -39,6 +39,7 @@ import { whatsappRouter } from './routes/whatsapp.routes';
 import { telegramRouter } from './routes/telegram.routes';
 import { TelegramBotClient } from './modules/communication-manager/telegram/telegram.client';
 import { BrevoClient } from './modules/communication-manager/email/brevo.client';
+import { registerAskTool } from './core/tool-registry/ask.tool';
 import { registerEmailTools, type EmailController } from './modules/communication-manager/email/email.tools';
 import { GroqTranscriber, TranscriberChain } from './core/ai-engine/transcribe';
 import { EDGE_VOICES, EdgeSpeech, GROQ_VOICES, GroqSpeech, SARVAM_VOICES, Speaker } from './core/ai-engine/speech';
@@ -84,6 +85,7 @@ async function main() {
   const reminders = new ReminderService(new MongoReminderRepo(), config.timezone);
   const registry = new ToolRegistry();
   registerReminderTools(registry, reminders);
+  registerAskTool(registry);
   // Fresh headlines come from Google News RSS (free, real-time); Newsdata (free plan is ~12 h delayed) adds depth.
   const newsSources = [new GoogleNewsSource(), ...(config.news.apiKey ? [new NewsdataClient(config.news.apiKey)] : [])];
   if (!config.news.apiKey) logger.warn('NEWSDATA_API_KEY not set: using Google News RSS only');
@@ -157,7 +159,7 @@ async function main() {
   });
   const businessMemory = new MemoryService(new MongoMemoryRepo('business'));
   registerMemoryTools(businessTools, businessMemory);
-  registry.shareWith(businessTools, ['read_url', 'web_search', 'crawl_site', 'get_news', 'generate_image', 'email_me', 'draft_email', 'send_drafted_email']);
+  registry.shareWith(businessTools, ['ask_user', 'read_url', 'web_search', 'crawl_site', 'get_news', 'generate_image', 'email_me', 'draft_email', 'send_drafted_email']);
   const makeBusinessAgent = (sessionId: string) =>
     new Agent({
       ai: groq,

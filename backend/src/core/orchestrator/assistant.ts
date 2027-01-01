@@ -2,6 +2,7 @@ import { logger } from '../../utils/logger';
 import type { ChatMessage, ChatResult, ToolSpec } from '../ai-engine/groq.service';
 import type { Channel, MessageStore } from '../memory/message.store';
 import type { ToolRegistry } from '../tool-registry';
+import { ANSWERS_PREFIX, type AskForm } from '../tool-registry/ask.tool';
 
 export interface ToolChat {
   chat(messages: ChatMessage[], opts?: { tools?: ToolSpec[]; models?: string[]; maxTokens?: number }): Promise<ChatResult>;
@@ -40,6 +41,8 @@ export interface AgentContext {
   onFile?: (file: { name: string; path: string }) => void;
   /** Called when a tool produces finished text (like a video script) that must reach the user word for word, not re-told by the model. */
   onBlock?: (markdown: string) => void;
+  /** Shows a form with options and a Submit button under the reply. Absent on chats that cannot show one. */
+  onForm?: (form: AskForm) => void;
   /** Voice mode: the reply is spoken aloud, so it must sound like speech. */
   voice?: boolean;
 }
@@ -87,6 +90,10 @@ export function lastDocument(replies: string[]): string | undefined {
     .filter((r) => r.length >= 250 && (r.length >= 900 || /^#{1,6} /m.test(r) || (r.match(/^\s*([-*•–]|\d+[.)]) /gm) ?? []).length >= 3))
     .at(-1);
 }
+
+/** The reply is a list of questions to Sir instead of an answer. */
+export const asksDetails = (reply: string): boolean =>
+  reply.length < 1500 && (reply.match(/\?/g)?.length ?? 0) >= 2 && /\b(i need to know|need (a few|some|more) (details|information)|please (clarify|provide|tell|let me know|share|confirm|choose|specify)|could you|which (one|of)|let me know)\b/i.test(reply);
 
 /** Joins a continued reply, dropping words the model repeated at the seam. */
 export function joinReply(a: string, b: string): string {
@@ -170,6 +177,11 @@ export function capabilityNotes(toolNames: string[]): string {
       : '') +
     (has('get_newspaper')
       ? " You CAN give Sir today's MJ TIMES newspaper PDF with get_newspaper (in the chat, or emailed to him). You can also attach it when you draft an email (attach_newspaper)."
+      : '') +
+    (has('ask_user')
+      ? ' QUESTIONS: when Sir asks you to create, plan, write, compare or decide something and an important choice is open, call ask_user FIRST (a form he taps and submits) instead of guessing or writing questions as text. ' +
+        'Do not use it for facts, news, greetings, small talk, clear requests, or anything the chat already answers. ' +
+        `A message that starts with "${ANSWERS_PREFIX}" is his submitted form: do the original task now, fully, using those answers, and do not ask again.`
       : '') +
     (has('generate_image')
       ? ' You CAN create pictures with generate_image (logos, posters, wallpapers, illustrations, art). Write a rich, detailed English prompt; the picture is shown to Sir automatically, so never write a link for it.'
@@ -299,14 +311,23 @@ export class Agent {
         ? await this.deps.buildPrompt({ now: now(), timezone, extra, toolNames, query: text })
         : systemPrompt(now(), timezone, specs.length > 0, extra, toolNames);
       const messages: ChatMessage[] = [{ role: 'system', content: system }, ...turns];
-      const toolCtx = { channel: ctx.channel, chatId: ctx.chatId, timezone, now, turnId: crypto.randomUUID(), lastReply, wantsAttachment, onImage: ctx.onImage, onDraft: ctx.onDraft, onFile: ctx.onFile, onBlock: ctx.onBlock, voice: ctx.voice };
+      // one form per task: once he has submitted his answers, the work is done without asking again
+      const answered = text.startsWith(ANSWERS_PREFIX);
+      const onForm = answered || ctx.voice ? undefined : ctx.onForm;
+      const toolCtx = { channel: ctx.channel, chatId: ctx.chatId, timezone, now, turnId: crypto.randomUUID(), lastReply, wantsAttachment, onImage: ctx.onImage, onDraft: ctx.onDraft, onFile: ctx.onFile, onBlock: ctx.onBlock, onForm, voice: ctx.voice };
 
       let used = false;
+      let askedAgain = false;
       let nudged = false;
       for (let step = 0; step < MAX_STEPS; step++) {
         const res = await ai.chat(messages, { tools: specs, maxTokens: REPLY_TOKENS, ...(hasPhoto && this.deps.visionModels?.length ? { models: this.deps.visionModels } : {}) });
         if (!res.toolCalls.length) {
           if (!res.content) return AI_FAILURE_REPLY;
+          if (onForm && !used && !askedAgain && registry.has('ask_user') && asksDetails(res.content)) {
+            askedAgain = true;
+            messages.push({ role: 'assistant', content: res.content }, { role: 'user', content: 'Ask me these with the ask_user tool (options I can tap), not as text.' });
+            continue;
+          }
           // The model sometimes only describes an email or its PDF. Nothing exists then, so make it use the tool.
           if (!used && !nudged && toolNames.includes('draft_email') && (describesDraft(asked, res.content) || (wantsAttachment && !!lastReply && ASKS_FILE.test(text)))) {
             nudged = true;

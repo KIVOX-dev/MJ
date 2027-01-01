@@ -22,11 +22,12 @@ export function registerBusinessTools(registry: ToolRegistry, service: BusinessS
   });
   registry.register({
     name: 'find_clients',
-    description: 'List clients, or search them by name or company. Returns the client_id the other client tools need.',
+    description: 'List clients, or search them by name or company. Only for clients, never for GrowaLabs team members. Returns the client_id the other client tools need.',
     schema: z.object({ search: z.string().max(100).optional() }),
     async run({ search }, { timezone }) {
       const rows = await service.listClients(search);
-      return { count: rows.length, clients: rows.slice(0, 30).map((c) => ({ client_id: c.id, name: c.name, company: c.company, meetings: c.meetings, last_meeting: c.lastMeeting ? day(c.lastMeeting, timezone) : null, open_action_items: c.openActions })) };
+      const note = search && !rows.length ? { note: 'No client has this name. The person may be a GrowaLabs team member: check this chat and the saved facts before saying anything is missing.' } : {};
+      return { count: rows.length, ...note, clients: rows.slice(0, 30).map((c) => ({ client_id: c.id, name: c.name, company: c.company, meetings: c.meetings, last_meeting: c.lastMeeting ? day(c.lastMeeting, timezone) : null, open_action_items: c.openActions })) };
     },
   });
   registry.register({

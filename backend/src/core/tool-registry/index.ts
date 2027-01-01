@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ToolSpec } from '../ai-engine/groq.service';
 import type { Channel } from '../memory/message.store';
+import type { AskForm } from './ask.tool';
 
 /** Who is talking to MJ, so tools can act for (and reply to) the right chat. */
 export interface ToolContext {
@@ -22,6 +23,8 @@ export interface ToolContext {
   onFile?: (file: { name: string; path: string }) => void;
   /** Shows finished text under the reply exactly as written. Absent on chats that cannot show it. */
   onBlock?: (markdown: string) => void;
+  /** Shows a form with options and a Submit button under the reply. Absent on chats that cannot show one. */
+  onForm?: (form: AskForm) => void;
   /** True in voice mode: Sir is talking out loud and the reply will be spoken. */
   voice?: boolean;
 }

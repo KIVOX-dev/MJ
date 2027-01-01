@@ -229,7 +229,7 @@ describe('web chat sessions', () => {
 
     const chat = await request(app).post('/api/chat').set(auth).send({ query: 'Plan my trip to Ooty', session_id: id });
     expect(chat.body.reply).toBe('session reply');
-    expect(sessionRespond).toHaveBeenCalledWith('Plan my trip to Ooty', { channel: 'telegram', chatId: '555' });
+    expect(sessionRespond).toHaveBeenCalledWith('Plan my trip to Ooty', { channel: 'telegram', chatId: '555', onForm: expect.any(Function) });
     expect(mainRespond).not.toHaveBeenCalled();
     expect(mainStore.log).toHaveLength(0);
     expect(sessionStores.get(id)!.log.map((m) => m.text)).toEqual(['Plan my trip to Ooty', 'session reply']);
