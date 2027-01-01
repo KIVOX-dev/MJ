@@ -48,6 +48,8 @@ const chatSessionSchema = new Schema(
   {
     sessionId: { type: String, required: true, unique: true },
     title: { type: String, default: 'New chat' },
+    /** Which mode the chat belongs to. Chats made before modes existed have none and count as personal. */
+    mode: { type: String, enum: ['personal', 'business'], default: 'personal' },
   },
   { timestamps: true },
 );

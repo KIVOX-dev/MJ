@@ -45,6 +45,11 @@ const schema = z.object({
   NEWS_ALERT_MAX_PER_DAY: z.coerce.number().int().min(1).max(100).default(30),
   NEWS_DIGEST_TIME: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:mm').default('08:00'),
   NEWS_DIGEST_CHANNELS: z.string().default('telegram'),
+  /** Folder with the Business Mode Markdown files. Default: knowledge/groww-labs next to the app. */
+  KNOWLEDGE_DIR: z.string().optional(),
+  /** The self-hosted meeting transcription service (see /transcriber). Without it, recordings wait in the queue. */
+  TRANSCRIBER_URL: z.string().url().optional(),
+  TRANSCRIBER_SECRET: z.string().min(24, 'TRANSCRIBER_SECRET must be at least 24 characters').optional(),
   CORS_ORIGINS: z.string().default(''),
   DNS_SERVERS: z.string().optional(),
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
@@ -56,7 +61,7 @@ const schema = z.object({
 });
 
 /** Optional add-ons: a bad value here disables the add-on instead of stopping the server. */
-const OPTIONAL_ADDONS = new Set(['SARVAM_API_KEY', 'GEMINI_API_KEY', 'HF_TOKEN', 'POLLINATIONS_API_KEY', 'STT_LANGUAGE', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT', 'WEB_API_TOKEN', 'BREVO_API_KEY', 'BREVO_SENDER_EMAIL', 'BREVO_SENDER_NAME', 'OWNER_EMAIL', 'CRAWLIT_URL', 'CRAWLIT_TOKEN']);
+const OPTIONAL_ADDONS = new Set(['SARVAM_API_KEY', 'GEMINI_API_KEY', 'HF_TOKEN', 'POLLINATIONS_API_KEY', 'STT_LANGUAGE', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT', 'WEB_API_TOKEN', 'BREVO_API_KEY', 'BREVO_SENDER_EMAIL', 'BREVO_SENDER_NAME', 'OWNER_EMAIL', 'CRAWLIT_URL', 'CRAWLIT_TOKEN', 'TRANSCRIBER_URL', 'TRANSCRIBER_SECRET']);
 
 const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
@@ -131,6 +136,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     /** Picture generation engines, best first. Pollinations needs no key. */
     images: { geminiKey: e.GEMINI_API_KEY, hfToken: e.HF_TOKEN, pollinationsKey: e.POLLINATIONS_API_KEY, pollinations: e.IMAGE_USE_POLLINATIONS === 'true' || !!e.POLLINATIONS_API_KEY },
     webApiToken: e.WEB_API_TOKEN,
+    knowledgeDir: e.KNOWLEDGE_DIR,
+    transcriber: e.TRANSCRIBER_URL && e.TRANSCRIBER_SECRET ? { url: e.TRANSCRIBER_URL.replace(/\/+$/, ''), secret: e.TRANSCRIBER_SECRET } : undefined,
     // Web Push (free, no third-party service). Needs all three; the subject falls back to mailto:OWNER_EMAIL.
     push: {
       publicKey: e.VAPID_PUBLIC_KEY,

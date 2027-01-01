@@ -38,8 +38,20 @@ export interface AgentContext {
   onDraft?: (draft: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean }) => void;
   /** Called when a tool wants to attach a file (like the newspaper PDF) to the reply. */
   onFile?: (file: { name: string; path: string }) => void;
+  /** Called when a tool produces finished text (like a video script) that must reach the user word for word, not re-told by the model. */
+  onBlock?: (markdown: string) => void;
   /** Voice mode: the reply is spoken aloud, so it must sound like speech. */
   voice?: boolean;
+}
+
+/** What a custom system prompt is built from (used by Business Mode). */
+export interface PromptInput {
+  now: Date;
+  timezone: string;
+  extra: string;
+  toolNames: string[];
+  /** The user's latest message, to pick the relevant knowledge. */
+  query: string;
 }
 
 /** What chat handlers call: text in, final reply text out. Never throws. */
@@ -104,7 +116,7 @@ function systemPrompt(now: Date, timezone: string, hasTools: boolean, extra = ""
 }
 
 /** Tells the model what it can and cannot do, based on the tools that are actually loaded. */
-function capabilityNotes(toolNames: string[]): string {
+export function capabilityNotes(toolNames: string[]): string {
   const has = (n: string) => toolNames.includes(n);
   const cannot = ['manage the calendar'];
   if (!has('email_me')) cannot.unshift('send emails');
@@ -145,6 +157,8 @@ export class Agent {
       memory?: { recall(query: string): Promise<string[]> };
       /** Models that can read images; used only for turns that include a photo. */
       visionModels?: string[];
+      /** Replaces the personal system prompt (Business Mode). */
+      buildPrompt?: (input: PromptInput) => Promise<string>;
       now?: () => Date;
     },
   ) {}
@@ -203,8 +217,12 @@ export class Agent {
           'No lists, markdown, links, emoji or long strings of numbers. For something long, give the key point and offer to go on. Start with "Sir" as usual.'
         : '';
       const extra = [this.deps.extraInstructions, memoryBlock, photoNote, docNote, voiceNote].filter(Boolean).join('\n');
-      const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(now(), timezone, specs.length > 0, extra, specs.map((t) => t.function.name)) }, ...turns];
-      const toolCtx = { channel: ctx.channel, chatId: ctx.chatId, timezone, now, turnId: crypto.randomUUID(), onImage: ctx.onImage, onDraft: ctx.onDraft, onFile: ctx.onFile, voice: ctx.voice };
+      const toolNames = specs.map((t) => t.function.name);
+      const system = this.deps.buildPrompt
+        ? await this.deps.buildPrompt({ now: now(), timezone, extra, toolNames, query: text })
+        : systemPrompt(now(), timezone, specs.length > 0, extra, toolNames);
+      const messages: ChatMessage[] = [{ role: 'system', content: system }, ...turns];
+      const toolCtx = { channel: ctx.channel, chatId: ctx.chatId, timezone, now, turnId: crypto.randomUUID(), onImage: ctx.onImage, onDraft: ctx.onDraft, onFile: ctx.onFile, onBlock: ctx.onBlock, voice: ctx.voice };
 
       for (let step = 0; step < MAX_STEPS; step++) {
         const res = await ai.chat(messages, { tools: specs, ...(hasPhoto && this.deps.visionModels?.length ? { models: this.deps.visionModels } : {}) });

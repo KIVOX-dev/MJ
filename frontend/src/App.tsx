@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, AudioLines, Bell, Check, Copy, Download, FileText, Menu, MessageSquare, Mic, Paperclip, Pencil, RotateCcw, Settings as Cog, SquarePen, Square, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowUp, AudioLines, Bell, BriefcaseBusiness, CalendarClock, Check, Copy, Download, FileText, Menu, MessageSquare, Mic, Paperclip, Pencil, RotateCcw, Settings as Cog, SquarePen, Square, Trash2, UserRound, Volume2, VolumeX, X } from 'lucide-react';
 import {
   createSession,
   deleteSession,
+  getMode,
   getPushStatus,
   listSessions,
   loadHistory,
   loadSettings,
   renameSession,
+  saveMode,
   saveSettings,
   sendChat,
   transcribeAudio,
+  type Mode,
   type Msg,
   type Session,
   type Settings,
@@ -20,13 +23,19 @@ import { DraftCard } from './cards';
 import { VoiceMode } from './VoiceMode';
 import { ImageCreating, wantsImage, type Aspect } from './creating';
 import { MAX_FILES, prepareFile, type Pending } from './attach';
+import { Meetings } from './business/Meetings';
 import { NotificationsPanel, SettingsPanel } from './panels';
 import { refreshSubscription, registerServiceWorker, writeSwConfig } from './push';
 import { canRecord, canSpeak, isFailureReply, readSpeakPref, readSttLang, speak, startRecording, stopSpeaking, unlockSpeech, writeSpeakPref, type Recording } from './voice';
 
 const SUGGESTIONS = ["What's the latest news?", 'Remind me in 10 minutes to stretch', 'Draw a futuristic city at sunset', 'Email me a summary of today'];
+const BUSINESS_SUGGESTIONS = ['Which action items are still open?', 'Summarise my last client meeting', 'Plan this week for GrowaLabs', 'Find video ideas about online orders for shops'];
 const MAX_SECONDS = 120;
-const MAIN: Session = { id: 'main', title: 'Telegram chat', updatedAt: '' };
+/** The default chat of each mode. */
+const MAIN: Record<Mode, Session> = { personal: { id: 'main', title: 'Telegram chat', updatedAt: '' }, business: { id: 'business', title: 'GrowaLabs chat', updatedAt: '' } };
+const MODE_KEY = 'mj.mode';
+/** Each mode remembers its own last open chat. */
+const activeKey = (m: Mode) => (m === 'business' ? 'mj.active.business' : 'mj.active');
 let counter = 0;
 const uid = () => `m${Date.now()}-${counter++}`;
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -56,7 +65,9 @@ export function App() {
   const [panel, setPanel] = useState<Panel>(() => (loadSettings().token ? null : 'settings'));
   const [drawer, setDrawer] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [activeId, setActiveId] = useState<string>(() => store.get('mj.active') || 'main');
+  const [mode, setMode] = useState<Mode>(() => (store.get(MODE_KEY) === 'business' ? 'business' : 'personal'));
+  const [meetings, setMeetings] = useState(false);
+  const [activeId, setActiveId] = useState<string>(() => store.get(activeKey(mode)) || MAIN[mode].id);
   const [chats, setChats] = useState<Record<string, Msg[]>>({});
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -80,7 +91,7 @@ export function App() {
 
   setImageBase(settings.url); // generated pictures are loaded from the backend
   const messages = chats[activeId] ?? [];
-  const active = activeId === 'main' ? MAIN : (sessions.find((s) => s.id === activeId) ?? { id: activeId, title: 'New chat', updatedAt: '' });
+  const active = activeId === MAIN[mode].id ? MAIN[mode] : (sessions.find((s) => s.id === activeId) ?? { id: activeId, title: 'New chat', updatedAt: '' });
   const put = useCallback((id: string, fn: (m: Msg[]) => Msg[]) => setChats((c) => ({ ...c, [id]: fn(c[id] ?? []) })), []);
   const fail = useCallback((id: string, msg: string) => put(id, (m) => [...m, { id: uid(), role: 'error', text: msg, at: Date.now() }]), [put]);
 
@@ -96,25 +107,57 @@ export function App() {
       } catch (e) {
         loadedRef.current.delete(id);
         setStatus('offline');
-        if (id === 'main' || (e as Error).message.includes('token')) fail(id, (e as Error).message);
+        if (id === 'main' || id === 'business' || (e as Error).message.includes('token')) fail(id, (e as Error).message);
         else {
           // a chat that no longer exists on the server: fall back to the main chat
-          setActiveId('main');
-          store.set('mj.active', 'main');
+          setActiveId(MAIN[mode].id);
+          store.set(activeKey(mode), MAIN[mode].id);
         }
       }
     },
-    [fail],
+    [fail, mode],
   );
 
   useEffect(() => {
     if (!settings.token) return;
     void registerServiceWorker();
     void writeSwConfig(settings);
-    void listSessions(settings).then(setSessions);
     void getPushStatus(settings).then((s) => setUnread(s.unread)).catch(() => undefined);
     void refreshSubscription(settings);
   }, [settings]);
+
+  // The chat list belongs to the selected mode.
+  useEffect(() => {
+    if (!settings.token) return;
+    let current = true;
+    setSessions([]);
+    void listSessions(settings, mode).then((x) => current && setSessions(x));
+    return () => {
+      current = false;
+    };
+  }, [settings, mode]);
+
+  const applyMode = useCallback((m: Mode) => {
+    stopSpeaking();
+    setSpeakingId(null);
+    setFiles([]);
+    setMeetings(false);
+    setMode(m);
+    store.set(MODE_KEY, m);
+    setActiveId(store.get(activeKey(m)) || MAIN[m].id);
+  }, []);
+  /** The server remembers the mode too, so MJ opens in it on every device. */
+  const switchMode = (m: Mode) => {
+    if (m === mode || busy || recording || transcribing) return;
+    applyMode(m);
+    if (settings.token) void saveMode(settings, m).catch(() => undefined);
+  };
+  useEffect(() => {
+    if (!settings.token) return;
+    void getMode(settings)
+      .then((r) => r.mode !== store.get(MODE_KEY) && applyMode(r.mode))
+      .catch(() => undefined);
+  }, [settings, applyMode]);
 
   useEffect(() => {
     void loadChat(activeId, settings);
@@ -156,7 +199,7 @@ export function App() {
     stopSpeaking();
     setSpeakingId(null);
     setActiveId(id);
-    store.set('mj.active', id);
+    store.set(activeKey(mode), id);
     setDrawer(false);
   };
 
@@ -165,7 +208,7 @@ export function App() {
     const blank = sessions.find((s) => (chats[s.id] ?? []).length === 0 && loadedRef.current.has(s.id));
     if (blank) return select(blank.id);
     try {
-      const s = await createSession(settings);
+      const s = await createSession(settings, mode);
       loadedRef.current.add(s.id);
       setChats((c) => ({ ...c, [s.id]: [] }));
       setSessions((x) => [s, ...x]);
@@ -181,7 +224,7 @@ export function App() {
     try {
       await deleteSession(settings, s.id);
       setSessions((x) => x.filter((y) => y.id !== s.id));
-      if (activeId === s.id) select('main');
+      if (activeId === s.id) select(MAIN[mode].id);
     } catch (e) {
       fail(activeId, (e as Error).message);
     }
@@ -229,7 +272,7 @@ export function App() {
           setSpeakingId(id);
           speak(reply, () => setSpeakingId((cur) => (cur === id ? null : cur)), settings);
         }
-        if (sid !== 'main') void listSessions(settings).then(setSessions);
+        if (sid !== 'main' && sid !== 'business') void listSessions(settings, mode).then(setSessions);
         return reply;
       } catch (e) {
         setStatus('offline');
@@ -240,7 +283,7 @@ export function App() {
         setCreating(null);
       }
     },
-    [activeId, busy, fail, files, put, settings, speakAll],
+    [activeId, busy, fail, files, mode, put, settings, speakAll],
   );
 
   // ---- voice input ----
@@ -395,7 +438,7 @@ export function App() {
   const empty = messages.length === 0 && !busy;
 
   return (
-    <div className="app">
+    <div className={`app mode-${mode}`}>
       <header className="top">
         <button className="icon-btn" aria-label="Open chats" onClick={() => setDrawer(true)}>
           <Menu size={22} />
@@ -426,6 +469,22 @@ export function App() {
         </button>
       </header>
 
+      <div className="mode-bar">
+        <div className="mode-switch" role="radiogroup" aria-label="Mode">
+          <button role="radio" aria-checked={mode === 'personal'} disabled={busy || recording || transcribing} onClick={() => switchMode('personal')}>
+            <UserRound size={16} /> Personal
+          </button>
+          <button role="radio" aria-checked={mode === 'business'} disabled={busy || recording || transcribing} onClick={() => switchMode('business')}>
+            <BriefcaseBusiness size={16} /> Business
+          </button>
+        </div>
+        {mode === 'business' && (
+          <button className="meet-btn" onClick={() => (settings.token ? setMeetings(true) : setPanel('settings'))}>
+            <CalendarClock size={16} /> Meetings
+          </button>
+        )}
+      </div>
+
       <main
         ref={streamRef}
         className="stream"
@@ -442,10 +501,10 @@ export function App() {
         {empty && (
           <section className="hello">
             <img src="/logo.png" alt="" width={64} height={64} />
-            <h2>How can I help, Sir?</h2>
-            <p>Ask anything, set reminders, get the news or have me email you. I will speak every reply.</p>
+            <h2>{mode === 'business' ? 'GrowaLabs, Sir' : 'How can I help, Sir?'}</h2>
+            <p>{mode === 'business' ? 'Ask about clients, meetings, plans and content. Personal chats and memories are not used here.' : 'Ask anything, set reminders, get the news or have me email you. I will speak every reply.'}</p>
             <div className="chips">
-              {SUGGESTIONS.map((c) => (
+              {(mode === 'business' ? BUSINESS_SUGGESTIONS : SUGGESTIONS).map((c) => (
                 <button key={c} className="chip" onClick={() => void send(c)}>
                   {c}
                 </button>
@@ -590,7 +649,7 @@ export function App() {
               rows={1}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder={transcribing ? 'Transcribing...' : 'Message MJ'}
+              placeholder={transcribing ? 'Transcribing...' : mode === 'business' ? 'Message MJ about GrowaLabs' : 'Message MJ'}
               enterKeyHint="send"
               autoComplete="off"
               aria-label="Message"
@@ -610,6 +669,8 @@ export function App() {
       </form>
 
       {voiceOpen && <VoiceMode settings={settings} ask={(t) => send(t, { quiet: true, voice: true })} onClose={() => setVoiceOpen(false)} />}
+
+      {meetings && <Meetings settings={settings} onClose={() => setMeetings(false)} />}
 
       {lightbox && (
         <div className="lightbox" onClick={() => setLightbox(null)}>
@@ -638,10 +699,21 @@ export function App() {
             <button className="new-chat" onClick={() => void newChat()}>
               <SquarePen size={18} /> New chat
             </button>
+            {mode === 'business' && (
+              <button
+                className="new-chat"
+                onClick={() => {
+                  setDrawer(false);
+                  setMeetings(true);
+                }}
+              >
+                <CalendarClock size={18} /> Meetings and clients
+              </button>
+            )}
             <div className="drawer-list">
-              <h5>Shared with Telegram</h5>
-              <button className={`chat-item ${activeId === 'main' ? 'active' : ''}`} onClick={() => select('main')}>
-                <MessageSquare size={16} /> Telegram chat
+              <h5>{mode === 'business' ? 'Business Mode' : 'Shared with Telegram'}</h5>
+              <button className={`chat-item ${activeId === MAIN[mode].id ? 'active' : ''}`} onClick={() => select(MAIN[mode].id)}>
+                <MessageSquare size={16} /> {MAIN[mode].title}
               </button>
               <h5>Chats</h5>
               {sessions.length === 0 && <p className="note small">No chats yet. Tap New chat to start one.</p>}

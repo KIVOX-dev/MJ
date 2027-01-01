@@ -16,6 +16,8 @@ export interface ToolContext {
   onDraft?: (draft: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean }) => void;
   /** Shows a file (for example today's newspaper PDF) under the reply. Absent on chats that cannot show files. */
   onFile?: (file: { name: string; path: string }) => void;
+  /** Shows finished text under the reply exactly as written. Absent on chats that cannot show it. */
+  onBlock?: (markdown: string) => void;
   /** True in voice mode: Sir is talking out loud and the reply will be spoken. */
   voice?: boolean;
 }
@@ -42,6 +44,14 @@ export class ToolRegistry {
 
   has(name: string): boolean {
     return this.tools.has(name);
+  }
+
+  /** Makes some of this registry's tools available in another one (each mode has its own set of tools). Names that are not registered are skipped. */
+  shareWith(other: ToolRegistry, names: string[]): void {
+    for (const n of names) {
+      const t = this.tools.get(n);
+      if (t) other.register(t);
+    }
   }
 
   specs(): ToolSpec[] {

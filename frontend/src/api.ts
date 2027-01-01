@@ -22,6 +22,8 @@ export interface Session {
   title: string;
   updatedAt: string;
 }
+/** Personal and Business Mode have separate chats, instructions and memory on the server. */
+export type Mode = 'personal' | 'business';
 export type Category = 'reminder' | 'alert' | 'news' | 'system';
 export interface NotificationItem {
   id: string;
@@ -63,7 +65,7 @@ export function saveSettings(s: Settings): void {
   }
 }
 
-async function call<T>(s: Settings, path: string, init: RequestInit = {}): Promise<T> {
+export async function call<T>(s: Settings, path: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${s.url}${path}`, {
@@ -76,7 +78,7 @@ async function call<T>(s: Settings, path: string, init: RequestInit = {}): Promi
   if (res.status === 401) throw new Error('The access token was not accepted. Check it in Settings.');
   if (res.status === 429) throw new Error('Too many requests. Please wait a moment.');
   if (res.status === 503) throw new Error('That feature is not switched on at the server yet.');
-  if (res.status === 400) {
+  if (res.status === 400 || res.status === 404 || res.status === 409) {
     const j = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(j.error && j.error.length < 300 ? j.error : 'That request was not accepted.');
   }
@@ -105,16 +107,21 @@ export async function loadHistory(s: Settings, sessionId: string): Promise<Array
 }
 
 // ---- chats (sessions) ----
-export async function listSessions(s: Settings): Promise<Session[]> {
+const inMode = (m: Mode) => (m === 'business' ? '?mode=business' : '');
+export async function listSessions(s: Settings, mode: Mode = 'personal'): Promise<Session[]> {
   try {
-    return (await call<{ sessions?: Session[] }>(s, '/api/sessions')).sessions ?? [];
+    return (await call<{ sessions?: Session[] }>(s, `/api/sessions${inMode(mode)}`)).sessions ?? [];
   } catch {
     return []; // a server without chat sessions still works with the single chat
   }
 }
-export const createSession = (s: Settings) => call<Session>(s, '/api/sessions', { method: 'POST' });
+export const createSession = (s: Settings, mode: Mode = 'personal') => call<Session>(s, `/api/sessions${inMode(mode)}`, { method: 'POST' });
 export const renameSession = (s: Settings, id: string, title: string) => call<{ ok: boolean }>(s, `/api/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) });
 export const deleteSession = (s: Settings, id: string) => call<{ ok: boolean }>(s, `/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+// ---- mode ----
+export const getMode = (s: Settings) => call<{ mode: Mode }>(s, '/api/mode');
+export const saveMode = (s: Settings, mode: Mode) => call<{ mode: Mode }>(s, '/api/mode', { method: 'PUT', body: JSON.stringify({ mode }) });
 
 // ---- voice ----
 export async function transcribeAudio(s: Settings, audio: Blob, language = 'auto'): Promise<string> {

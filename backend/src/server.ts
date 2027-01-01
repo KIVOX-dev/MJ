@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { Router } from 'express';
 import { loadConfig } from './config';
 import { connectDatabase, disconnectDatabase, isDatabaseConnected } from './config/database';
@@ -47,6 +48,18 @@ import { webChatRouter } from './routes/web.routes';
 import { MongoPushRepo, PushService, makeWebPushSender } from './modules/communication-manager/push/push.service';
 import { MongoSessionRepo } from './core/memory/session.repo';
 import { logger } from './utils/logger';
+import { KnowledgeBase } from './core/modes/knowledge';
+import { businessPrompt } from './core/modes/business-prompt';
+import { BUSINESS_MAIN, MongoModeStore } from './core/modes/mode';
+import { ActionItemModel, ClientModel, MeetingModel, MeetingReportModel, TranscriptModel } from './models/business.model';
+import { GridFsAudioStore } from './modules/business/audio.store';
+import { BusinessService } from './modules/business/business.service';
+import { MeetingProcessor } from './modules/business/processor';
+import { HttpTranscriber } from './modules/business/transcriber.client';
+import { registerBusinessTools } from './modules/business/business.tools';
+import { registerVideoTools } from './modules/business/video.tools';
+import { businessRouter } from './routes/business.routes';
+import { fetchPage } from './modules/research-assistant/web-search/web-page';
 
 async function main() {
   const config = loadConfig();
@@ -54,6 +67,9 @@ async function main() {
   await connectDatabase(config.mongoUri, config.dnsServers);
   // Keep DB indexes in line with the schemas (drops stale ones left by older versions).
   await Promise.all([MessageModel.syncIndexes(), ReminderModel.syncIndexes(), JobRunModel.syncIndexes(), SeenArticleModel.syncIndexes(), MemoryModel.syncIndexes()]);
+  // New collections for Business Mode: only creates what is missing.
+  const audioStore = new GridFsAudioStore();
+  await Promise.all([ClientModel, MeetingModel, TranscriptModel, MeetingReportModel, ActionItemModel].map((m) => m.createIndexes()).concat(audioStore.ensureIndexes()));
 
   const groq = GroqService.fromConfig(config.groq);
   // Listening: Sarvam first (best for Indian English and Tamil), Whisper as the backup.
@@ -126,6 +142,47 @@ async function main() {
       memory,
       visionModels: config.groq.visionModels,
     }).respond;
+
+  // Business Mode: separate instructions, tools, memory and conversations. It gets no reminders, newspaper or personal memory.
+  const knowledge = new KnowledgeBase(config.knowledgeDir ?? path.resolve(process.cwd(), 'knowledge/groww-labs'));
+  const business = new BusinessService(audioStore);
+  const businessTools = new ToolRegistry();
+  registerBusinessTools(businessTools, business, knowledge);
+  registerVideoTools(businessTools, {
+    ai: groq,
+    knowledge,
+    readPage: (url) => fetchPage(url),
+    ...(crawlit ? { search: async (q: string) => (await crawlit.search(q, 3)).results } : {}),
+  });
+  const businessMemory = new MemoryService(new MongoMemoryRepo('business'));
+  registerMemoryTools(businessTools, businessMemory);
+  registry.shareWith(businessTools, ['read_url', 'web_search', 'crawl_site', 'get_news', 'generate_image', 'email_me', 'draft_email', 'send_drafted_email']);
+  const makeBusinessAgent = (sessionId: string) =>
+    new Agent({
+      ai: groq,
+      store: new MongoMessageStore('telegram', sessionId),
+      registry: businessTools,
+      timezone: config.timezone,
+      memory: businessMemory,
+      visionModels: config.groq.visionModels,
+      buildPrompt: businessPrompt(knowledge, config.ownerName),
+    }).respond;
+  const transcriber = config.transcriber ? new HttpTranscriber(config.transcriber.url, config.transcriber.secret) : undefined;
+  if (!transcriber) logger.warn('TRANSCRIBER_URL / TRANSCRIBER_SECRET not set: meeting recordings are saved and wait in the queue');
+  const processor = new MeetingProcessor({ ai: groq, transcriber });
+  // Its own loop: a long transcription must never hold up reminders or the news.
+  let processing = false;
+  const processMeetings = async () => {
+    if (processing) return;
+    processing = true;
+    try {
+      while (await processor.runOnce());
+    } catch (err) {
+      logger.error({ err: { message: (err as Error).message } }, 'Meeting processor failed');
+    } finally {
+      processing = false;
+    }
+  };
 
   const extraRouters: Router[] = [];
   const senders: Partial<Record<Channel, (to: string, text: string, opts?: { stopButtonFor?: string }) => Promise<unknown>>> = {};
@@ -202,6 +259,9 @@ Reply "stop reminders" to stop these.` : text);
   if (config.webApiToken && tg.ownerId) {
     const ownerId = tg.ownerId;
     extraRouters.push(
+      businessRouter({ token: config.webApiToken, service: business, kick: () => void processMeetings(), transcriber, workerSecret: config.transcriber?.secret }),
+    );
+    extraRouters.push(
       webChatRouter({
         token: config.webApiToken,
         respond: makeAgent('telegram'),
@@ -216,6 +276,7 @@ Reply "stop reminders" to stop these.` : text);
         sessions: new MongoSessionRepo(),
         storeFor: (sid) => new MongoMessageStore('telegram', sid),
         respondFor: (sid) => makeAgent('telegram', sid),
+        business: { mode: new MongoModeStore(), store: new MongoMessageStore('telegram', BUSINESS_MAIN), respond: makeBusinessAgent(BUSINESS_MAIN), respondFor: makeBusinessAgent },
         push,
         stopReminder: (id) => reminders.cancel('telegram', ownerId, id),
       }),
@@ -347,7 +408,11 @@ Reply "stop reminders" to stop these.` : text);
   }
 
   // One tick of all scheduled work. Called by the in-process poller and by POST /jobs/tick.
-  const runScheduled = async () => ({
+  const runScheduled = async () => {
+    void processMeetings(); // in the background: the tick must answer quickly
+    return runReminders();
+  };
+  const runReminders = async () => ({
     reminders: await dispatchReminders(),
     digest: digest ? await digest.runDue() : 'disabled',
     alerts: alerts ? await alerts.runDue() : 'disabled',
@@ -385,6 +450,8 @@ Reply "stop reminders" to stop these.` : text);
       newsDigest: !!digest,
       newsAlerts: !!alerts,
       push: push.enabled,
+      business: true,
+      transcriber: !!transcriber,
       images: imageProviders.map((p) => p.name).join('+'),
       speech: config.sarvamKeys.length ? `sarvam(${config.sarvamKeys.length} key${config.sarvamKeys.length > 1 ? 's' : ''})+whisper` : 'whisper',
     }),

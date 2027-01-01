@@ -29,25 +29,33 @@ const words = (s: string) => (s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filt
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 export class MongoMemoryRepo implements MemoryRepo {
-  async add(fact: string, category: MemoryCategory, hash: string, source: string) {
+  /** Personal Mode and Business Mode each use their own repo and can never read or delete the other's facts. */
+  constructor(private readonly scope: 'personal' | 'business' = 'personal') {}
+
+  private get mine() {
+    return this.scope === 'business' ? { scope: 'business' as const } : { scope: { $ne: 'business' as const } };
+  }
+
+  async add(fact: string, category: MemoryCategory, textHash: string, source: string) {
+    const hash = this.scope === 'business' ? `business:${textHash}` : textHash;
     const before = await MemoryModel.findOne({ hash }).lean();
     if (before) return { record: { id: String(before._id), fact: before.fact, category: before.category as MemoryCategory }, duplicate: true };
-    const d = await MemoryModel.findOneAndUpdate({ hash }, { $setOnInsert: { fact, category, hash, source } }, { upsert: true, returnDocument: 'after' }).lean();
+    const d = await MemoryModel.findOneAndUpdate({ hash }, { $setOnInsert: { fact, category, hash, source, scope: this.scope } }, { upsert: true, returnDocument: 'after' }).lean();
     return { record: { id: String(d!._id), fact: d!.fact, category: d!.category as MemoryCategory }, duplicate: false };
   }
   async listAll(limit: number): Promise<MemoryRecord[]> {
-    const docs = await MemoryModel.find({}).sort({ createdAt: -1 }).limit(limit).lean();
+    const docs = await MemoryModel.find(this.mine).sort({ createdAt: -1 }).limit(limit).lean();
     return docs.map((d) => ({ id: String(d._id), fact: d.fact, category: d.category as MemoryCategory }));
   }
   async remove(id: string): Promise<boolean> {
     if (!/^[a-f0-9]{24}$/i.test(id)) return false;
-    return (await MemoryModel.deleteOne({ _id: id })).deletedCount === 1;
+    return (await MemoryModel.deleteOne({ _id: id, ...this.mine })).deletedCount === 1;
   }
   async removeAll(): Promise<number> {
-    return (await MemoryModel.deleteMany({})).deletedCount;
+    return (await MemoryModel.deleteMany(this.mine)).deletedCount;
   }
   count(): Promise<number> {
-    return MemoryModel.countDocuments({});
+    return MemoryModel.countDocuments(this.mine);
   }
 }
 

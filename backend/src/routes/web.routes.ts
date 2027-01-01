@@ -9,6 +9,7 @@ import type { EmailController } from '../modules/communication-manager/email/ema
 import { DEFAULT_VOICE, TTS_MAX_CHARS, TtsTermsRequired, VOICE_IDS, type Speech } from '../core/ai-engine/speech';
 import type { MessageStore } from '../core/memory/message.store';
 import type { SessionRepo } from '../core/memory/session.repo';
+import { BUSINESS_MAIN, MODES, type Mode, type ModeStore } from '../core/modes/mode';
 import { CATEGORIES, type PushService } from '../modules/communication-manager/push/push.service';
 
 export interface WebChatDeps {
@@ -35,6 +36,8 @@ export interface WebChatDeps {
   sessions?: SessionRepo;
   storeFor?: (sessionId: string) => MessageStore;
   respondFor?: (sessionId: string) => Responder;
+  /** Business Mode: its own conversation, instructions, tools and memory. Without it only Personal Mode exists. */
+  business?: { mode: ModeStore; store: MessageStore; respond: Responder; respondFor: (sessionId: string) => Responder };
   /** Web Push: subscriptions, notification history and preferences. */
   push?: PushService;
   /** Stops a (repeating) reminder; used by the Stop button on a push notification. */
@@ -137,11 +140,14 @@ export function webChatRouter(deps: WebChatDeps): Router {
   });
 
   /** "main" (or nothing) is the shared Telegram conversation; any other id must be an existing web chat. */
-  async function pick(sessionId: unknown): Promise<{ id?: string; store: MessageStore; respond: Responder } | undefined> {
+  async function pick(sessionId: unknown): Promise<{ id?: string; mode: Mode; store: MessageStore; respond: Responder } | undefined> {
     const id = typeof sessionId === 'string' && sessionId && sessionId !== 'main' ? sessionId : undefined;
-    if (!id) return { store: deps.store, respond: deps.respond };
+    if (!id) return { mode: 'personal', store: deps.store, respond: deps.respond };
+    if (id === BUSINESS_MAIN) return deps.business && { mode: 'business', store: deps.business.store, respond: deps.business.respond };
     if (!deps.sessions || !deps.storeFor || !deps.respondFor || !(await deps.sessions.exists(id))) return undefined;
-    return { id, store: deps.storeFor(id), respond: deps.respondFor(id) };
+    // The mode is a property of the stored chat, so a request cannot open a business chat with the personal assistant or the reverse.
+    if ((await deps.sessions.modeOf?.(id)) === 'business') return deps.business && { id, mode: 'business', store: deps.storeFor(id), respond: deps.business.respondFor(id) };
+    return { id, mode: 'personal', store: deps.storeFor(id), respond: deps.respondFor(id) };
   }
 
   // ---- conversations ----
@@ -186,13 +192,15 @@ export function webChatRouter(deps: WebChatDeps): Router {
       const pictures: string[] = [];
       const draftCards: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean }> = [];
       const fileCards: Array<{ name: string; path: string }> = [];
+      const blocks: string[] = [];
       const who = {
         channel: 'telegram' as const,
         chatId: deps.ownerChatId,
         ...(raw.voice === true ? { voice: true } : {}),
         ...(deps.getImage ? { onImage: (pid: string) => void pictures.push(pid) } : {}),
         ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean }) => void draftCards.push(d) } : {}),
-        ...(deps.newspaper ? { onFile: (f: { name: string; path: string }) => void fileCards.push(f) } : {}),
+        ...(chat.mode === 'business' ? { onBlock: (b: string) => void blocks.push(b) } : {}),
+        ...(deps.newspaper && chat.mode === 'personal' ? { onFile: (f: { name: string; path: string }) => void fileCards.push(f) } : {}),
       };
       const answer = files.labels.length
         ? await chat.respond(text, who, files.images.length ? files.images : undefined, files.documents.length ? files.documents : undefined)
@@ -201,7 +209,7 @@ export function webChatRouter(deps: WebChatDeps): Router {
       // A draft becomes a card in the app (a fenced block it renders with Send / Discard buttons). Backticks are escaped so the text cannot break the fence.
       const cards = draftCards.map((d) => `\n\n\`\`\`mj-email\n${JSON.stringify(d).replace(/`/g, '\\u0060')}\n\`\`\``).join('');
       const fileFences = fileCards.map((f) => `\n\n\`\`\`mj-file\n${JSON.stringify(f).replace(/`/g, '\\u0060')}\n\`\`\``).join('');
-      const reply = answer + pictures.map((pid) => `\n\n![Generated image](/api/images/${pid})`).join('') + fileFences + cards;
+      const reply = answer + blocks.map((b) => `\n\n${b}`).join('') + pictures.map((pid) => `\n\n![Generated image](/api/images/${pid})`).join('') + fileFences + cards;
       await chat.store.saveOutbound(`out-${id}`, deps.ownerChatId, reply);
       if (chat.id && deps.sessions) {
         await deps.sessions.autoTitle(chat.id, text);
@@ -215,16 +223,18 @@ export function webChatRouter(deps: WebChatDeps): Router {
 
   if (deps.sessions) {
     const sessions = deps.sessions;
-    r.get('/api/sessions', async (_req, res) => {
+    const modeIn = (v: unknown): Mode => (v === 'business' && deps.business ? 'business' : 'personal');
+    r.get('/api/sessions', async (req, res) => {
       try {
-        res.json({ main: { id: 'main', title: 'Telegram chat' }, sessions: await sessions.list() });
+        const mode = modeIn(req.query.mode);
+        res.json({ main: mode === 'business' ? { id: BUSINESS_MAIN, title: 'GrowaLabs chat' } : { id: 'main', title: 'Telegram chat' }, sessions: await sessions.list(mode) });
       } catch (err) {
         fail(res, err, 'sessions');
       }
     });
-    r.post('/api/sessions', async (_req, res) => {
+    r.post('/api/sessions', async (req, res) => {
       try {
-        res.status(201).json(await sessions.create());
+        res.status(201).json(await sessions.create(modeIn(req.query.mode)));
       } catch (err) {
         fail(res, err, 'session create');
       }
@@ -245,6 +255,28 @@ export function webChatRouter(deps: WebChatDeps): Router {
         res.status(ok ? 200 : 404).json({ ok });
       } catch (err) {
         fail(res, err, 'session delete');
+      }
+    });
+  }
+
+  // ---- personal / business mode ----
+  if (deps.business) {
+    const modes = deps.business.mode;
+    r.get('/api/mode', async (_req, res) => {
+      try {
+        res.json({ mode: await modes.get() });
+      } catch (err) {
+        fail(res, err, 'mode');
+      }
+    });
+    r.put('/api/mode', json({ limit: '1kb' }), async (req, res) => {
+      const p = z.object({ mode: z.enum(MODES) }).safeParse(req.body);
+      if (!p.success) return void res.status(400).json({ error: 'mode must be personal or business' });
+      try {
+        await modes.set(p.data.mode);
+        res.json({ mode: p.data.mode });
+      } catch (err) {
+        fail(res, err, 'mode');
       }
     });
   }
