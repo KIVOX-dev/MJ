@@ -3,7 +3,7 @@ import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
-import { Agent, endCleanly, joinReply, weekDates } from '../src/core/orchestrator/assistant';
+import { Agent, describesDraft, endCleanly, joinReply, lastDocument, weekDates } from '../src/core/orchestrator/assistant';
 import { GroqService } from '../src/core/ai-engine/groq.service';
 import { ToolRegistry } from '../src/core/tool-registry';
 import { registerEmailTools } from '../src/modules/communication-manager/email/email.tools';
@@ -123,7 +123,7 @@ describe('a draft that was only described', () => {
     const chat = vi
       .fn()
       .mockResolvedValueOnce({ content: 'Sir, here is the draft.\n**To:** a@example.com\n**Subject:** Plan\nShall I send it?', toolCalls: [] })
-      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', type: 'function', function: { name: 'draft_email', arguments: JSON.stringify({ to: 'a@example.com', subject: 'Plan', body: 'Attached.' }) } }] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', type: 'function', function: { name: 'draft_email', arguments: JSON.stringify({ to: 'a@example.com', subject: 'Plan', body: 'Attached.', letterhead_pdf: { title: 'Plan', content: 'Text' } }) } }] })
       .mockResolvedValueOnce({ content: 'The draft is ready, Sir.', toolCalls: [] });
     const agent = new Agent({ ai: { chat } as never, store: { recent: async () => [] } as never, registry, timezone: 'Asia/Kolkata', markdown: true });
     expect(await agent.reply('send this as a mail attachment', { channel: 'telegram', chatId: '1', onDraft: (d) => void cards.push(d) })).toBe('The draft is ready, Sir.');
@@ -143,5 +143,31 @@ describe('a PDF of the previous reply', () => {
     expect(isPartialCopy('## Monday\n- x', reply)).toBe(true);
     expect(isPartialCopy('## Monday\n- x\n## Tuesday\n- y', reply)).toBe(false);
     expect(isPartialCopy('## Overview\nshort summary', reply)).toBe(false);
+  });
+});
+
+describe('attachment asked for over several messages', () => {
+  const plan = `Sir, here is the plan.\n\n### Monday\n- **10:00** stand-up\n- **11:00** call\n- **12:00** review\n\n### Tuesday\n- **11:00** client call\n\n${'Details of the week. '.repeat(8)}`;
+  const question = `Sir, I can draft the email. However, I don't have a file to attach. Could you please provide the summary file you'd like attached, or confirm that sending the summary only in the email body is acceptable? ${'Please tell me. '.repeat(6)}`;
+  it('means the plan, not the question MJ asked after it', () => {
+    expect(lastDocument([plan, question])).toContain('### Monday');
+    expect(lastDocument([question])).toBeUndefined();
+    const clarify = `Sir, I can create a summary document for you. However, I need to know:\n\n1. **What should it cover?** ${'x'.repeat(200)}\n2. **Which format?**\n3. **Letterhead?** If yes, please upload the letterhead file.`;
+    expect(lastDocument([plan, clarify])).toContain('### Monday');
+  });
+  it('notices "I have no file", but leaves normal answers alone', () => {
+    expect(describesDraft('Add the attachement and send email to a@example.com', question)).toBe(true);
+    expect(describesDraft('Use the letter head', "Sir, I don't have a GrowaLabs letterhead file to attach.")).toBe(true);
+    expect(describesDraft('What is ERP?', 'ERP is software, Sir. I do not have a file.')).toBe(false);
+    expect(describesDraft('mail it', 'The draft is ready, Sir.')).toBe(false);
+  });
+  it('does not send a mail without the attachment that was asked for', async () => {
+    const send = vi.fn().mockResolvedValue({ messageId: 'm' });
+    const registry = new ToolRegistry();
+    registerEmailTools(registry, { send } as never, 'owner@example.com');
+    const ctx = { channel: 'telegram' as const, chatId: '1', timezone: 'Asia/Kolkata', now: () => new Date(), turnId: 't9', wantsAttachment: true, lastReply: plan };
+    const r = await registry.execute('email_me', JSON.stringify({ subject: 's', body: 'b' }), ctx);
+    expect(r.ok).toBe(false);
+    expect(send).not.toHaveBeenCalled();
   });
 });

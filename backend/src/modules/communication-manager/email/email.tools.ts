@@ -85,6 +85,13 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
     if (!content) throw new Error('letterhead_pdf needs the complete document text in content.');
     return { title: a.title, content };
   };
+  // Asked for an attachment but the model left it out: refuse once per message, before anything is sent.
+  let remindedTurn = '';
+  const checkAttachment = (hasFile: boolean, ctx: { wantsAttachment?: boolean; turnId?: string }) => {
+    if (hasFile || !ctx.wantsAttachment || !ctx.turnId || remindedTurn === ctx.turnId) return;
+    remindedTurn = ctx.turnId;
+    throw new Error('Nothing was sent or drafted yet: Sir asked for an attachment. Call this tool again with letterhead_pdf (title, and use_last_reply=true for what you already wrote). Only leave it out if this email is about something else.');
+  };
   const makePdf = (l: LetterDoc) => renderLetterheadPdf({ title: fill(l.title), content: fill(l.content) }, { date: new Date(now()), timezone: opts.timezone });
 
   const purge = () => {
@@ -126,6 +133,7 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
       letterhead_pdf,
     }),
     async run(args, ctx) {
+      checkAttachment(!!args.letterhead_pdf, ctx);
       const subject = fill(args.subject);
       const body = fill(args.body);
       const r = await brevo.send(ownerEmail, subject, body, args.letterhead_pdf ? [await makePdf(letterFrom(args.letterhead_pdf, ctx.lastReply))] : [], renderEmailHtml(subject, body, { date: today() }));
@@ -147,6 +155,7 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
       letterhead_pdf,
     }),
     async run(args, ctx) {
+      checkAttachment(!!args.letterhead_pdf || !!args.attach_newspaper, ctx);
       purge();
       const id = crypto.randomBytes(4).toString('hex');
       const to = EMAIL.test(args.to.trim().toLowerCase()) ? args.to.trim().toLowerCase() : '';

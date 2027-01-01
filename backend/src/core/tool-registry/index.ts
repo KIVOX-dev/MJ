@@ -12,6 +12,8 @@ export interface ToolContext {
   turnId?: string;
   /** The assistant's latest long reply, so a tool can use it word for word (for example as the text of a PDF). */
   lastReply?: string;
+  /** Sir asked for an attachment, PDF or letterhead in his last few messages. */
+  wantsAttachment?: boolean;
   /** Hands a generated picture (by id) to the chat layer, which shows it to the user. Absent on chats that cannot show pictures. */
   onImage?: (imageId: string) => void;
   /** Shows an email draft to the user with Send and Discard buttons. Absent on chats without buttons. */
