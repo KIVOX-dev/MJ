@@ -10,6 +10,8 @@ export interface ToolContext {
   now: () => Date;
   /** Unique per assistant turn (one user message). Lets a tool tell "same message" from "a later message". */
   turnId?: string;
+  /** The assistant's latest long reply, so a tool can use it word for word (for example as the text of a PDF). */
+  lastReply?: string;
   /** Hands a generated picture (by id) to the chat layer, which shows it to the user. Absent on chats that cannot show pictures. */
   onImage?: (imageId: string) => void;
   /** Shows an email draft to the user with Send and Discard buttons. Absent on chats without buttons. */

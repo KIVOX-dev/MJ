@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { ToolRegistry } from '../../../core/tool-registry';
 import type { BrevoClient } from './brevo.client';
-import { renderLetterheadPdf, type LetterDoc } from './letterhead';
+import { isPartialCopy, renderLetterheadPdf, replyToDocument, type LetterDoc } from './letterhead';
 import { renderEmailHtml } from './template';
 
 export interface EmailDraft {
@@ -49,11 +49,12 @@ export interface EmailToolOptions {
 const letterhead_pdf = z
   .object({
     title: z.string().min(1).max(120).describe('Document title, e.g. "Meeting Summary: Bakery Website"'),
+    use_last_reply: z.boolean().optional().describe('true to put your last long reply in the PDF word for word. ALWAYS use this when Sir says send "this", "it" or "the plan/summary" that you already wrote; then leave content out.'),
     content: z
       .string()
-      .min(1)
       .max(20000)
-      .describe('The COMPLETE document in Markdown: "## " section headings, short paragraphs, "- " bullets, **bold** for key words, names, amounts and dates, a table for figures. Do not repeat the title, date or company address (they are printed already). Never invent facts.'),
+      .optional()
+      .describe('Only for new text. The COMPLETE document in Markdown: "## " section headings, short paragraphs, "- " bullets, **bold** for key words, names, amounts and dates, a table for figures. Do not repeat the title, date or company address (they are printed already). Never invent facts.'),
   })
   .optional()
   .describe('Attaches a PDF on the GrowaLabs letterhead. Use it whenever Sir asks for an attachment, PDF, document, letter or letterhead (but not for the newspaper). The email body is then only a short covering note.');
@@ -77,6 +78,13 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
   const drafts = new Map<string, Stored>();
   let sentToday = { day: '', count: 0 };
   const fill = (t: string) => t.replace(PLACEHOLDER, ownerName);
+  const letterFrom = (a: { title: string; content?: string; use_last_reply?: boolean }, lastReply?: string): LetterDoc => {
+    const last = lastReply && replyToDocument(lastReply);
+    const content = a.content?.trim();
+    if (last && (a.use_last_reply || !content || isPartialCopy(content, last))) return { title: a.title, content: last };
+    if (!content) throw new Error('letterhead_pdf needs the complete document text in content.');
+    return { title: a.title, content };
+  };
   const makePdf = (l: LetterDoc) => renderLetterheadPdf({ title: fill(l.title), content: fill(l.content) }, { date: new Date(now()), timezone: opts.timezone });
 
   const purge = () => {
@@ -117,10 +125,10 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
       body: z.string().min(1).max(20000).describe('Plain-text email body'),
       letterhead_pdf,
     }),
-    async run(args) {
+    async run(args, ctx) {
       const subject = fill(args.subject);
       const body = fill(args.body);
-      const r = await brevo.send(ownerEmail, subject, body, args.letterhead_pdf ? [await makePdf(args.letterhead_pdf)] : [], renderEmailHtml(subject, body, { date: today() }));
+      const r = await brevo.send(ownerEmail, subject, body, args.letterhead_pdf ? [await makePdf(letterFrom(args.letterhead_pdf, ctx.lastReply))] : [], renderEmailHtml(subject, body, { date: today() }));
       return { sent_to: ownerEmail, message_id: r.messageId ?? null, ...(args.letterhead_pdf ? { attached: 'GrowaLabs letterhead PDF' } : {}) };
     },
   });
@@ -142,7 +150,7 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
       purge();
       const id = crypto.randomBytes(4).toString('hex');
       const to = EMAIL.test(args.to.trim().toLowerCase()) ? args.to.trim().toLowerCase() : '';
-      const d: Stored = { id, to, subject: fill(args.subject), body: fill(args.body), turnId: ctx.turnId, voice: !!ctx.voice, attachNewspaper: !!args.attach_newspaper && !!opts.newspaper, letter: args.letterhead_pdf, at: now() };
+      const d: Stored = { id, to, subject: fill(args.subject), body: fill(args.body), turnId: ctx.turnId, voice: !!ctx.voice, attachNewspaper: !!args.attach_newspaper && !!opts.newspaper, letter: args.letterhead_pdf && letterFrom(args.letterhead_pdf, ctx.lastReply), at: now() };
       const card = { id, to: d.to, subject: d.subject, body: d.body, attachNewspaper: d.attachNewspaper, ...(d.letter ? { letterhead: { title: d.letter.title } } : {}) };
       drafts.set(id, d);
       if (ctx.onDraft && ctx.voice) {

@@ -7,7 +7,7 @@ import { Agent, endCleanly, joinReply, weekDates } from '../src/core/orchestrato
 import { GroqService } from '../src/core/ai-engine/groq.service';
 import { ToolRegistry } from '../src/core/tool-registry';
 import { registerEmailTools } from '../src/modules/communication-manager/email/email.tools';
-import { renderLetterheadPdf, toMarkdown } from '../src/modules/communication-manager/email/letterhead';
+import { isPartialCopy, renderLetterheadPdf, replyToDocument, toMarkdown } from '../src/modules/communication-manager/email/letterhead';
 import { renderEmailHtml } from '../src/modules/communication-manager/email/template';
 import { webChatRouter } from '../src/routes/web.routes';
 
@@ -128,5 +128,20 @@ describe('a draft that was only described', () => {
     const agent = new Agent({ ai: { chat } as never, store: { recent: async () => [] } as never, registry, timezone: 'Asia/Kolkata', markdown: true });
     expect(await agent.reply('send this as a mail attachment', { channel: 'telegram', chatId: '1', onDraft: (d) => void cards.push(d) })).toBe('The draft is ready, Sir.');
     expect(cards).toHaveLength(1);
+  });
+});
+
+describe('a PDF of the previous reply', () => {
+  const reply = `Sir, here is the plan.\n\n### Monday\n- **10:00** stand-up\n\n### Tuesday\n- **11:00** client call\n\n${'Details of the week. '.repeat(10)}\n\nShall I email it?`;
+  it('drops the chat lines and keeps the rest word for word', () => {
+    const doc = replyToDocument(reply);
+    expect(doc.startsWith('### Monday')).toBe(true);
+    expect(doc).toContain('### Tuesday');
+    expect(doc).not.toMatch(/Sir|Shall I/);
+  });
+  it('notices when the model retyped only half of it', () => {
+    expect(isPartialCopy('## Monday\n- x', reply)).toBe(true);
+    expect(isPartialCopy('## Monday\n- x\n## Tuesday\n- y', reply)).toBe(false);
+    expect(isPartialCopy('## Overview\nshort summary', reply)).toBe(false);
   });
 });

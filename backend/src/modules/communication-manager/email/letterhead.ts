@@ -31,6 +31,23 @@ const HEAD: Record<number, { size: number; color: string; gap: number }> = {
   3: { size: 12, color: DEEP, gap: 11 },
 };
 
+/** A chat reply as a document: without the opening line to Sir and the closing question. */
+export function replyToDocument(reply: string): string {
+  const parts = reply.trim().split(/\n{2,}/);
+  const chatty = (p: string) => !p.includes('\n') && !/^[#|>\-*\d]/.test(p) && (/\bsir\b/i.test(p) || /\?\s*$/.test(p));
+  while (parts.length > 1 && chatty(parts[0]!)) parts.shift();
+  while (parts.length > 1 && chatty(parts.at(-1)!)) parts.pop();
+  return parts.join('\n\n').replace(/^Sir,\s*(\w)/, (_m, c: string) => c.toUpperCase());
+}
+
+/** True when `copy` has the same headings as `full` but stops earlier: the model retyped a reply and gave up half way. */
+export function isPartialCopy(copy: string, full: string): boolean {
+  const heads = (s: string) => (s.match(/^#{1,6} .+$/gm) ?? []).map((h) => h.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''));
+  const a = heads(copy);
+  const b = heads(full);
+  return a.length >= 1 && a.length < b.length && a.every((h, i) => h === b[i]);
+}
+
 /** Plain "•" and "–" items become real lists, and a short line that ends with ":" becomes a heading. */
 export function toMarkdown(text: string): string {
   return text
