@@ -7,6 +7,7 @@ export interface TelegramSender {
   clearKeyboard?(chatId: number | string, messageId: number): Promise<void>;
   /** Downloads a file the user sent (photo etc.) by its file_id. */
   downloadFile?(fileId: string, maxBytes?: number): Promise<Buffer>;
+  sendDocument?(chatId: number | string, data: Buffer, filename: string, caption?: string): Promise<{ messageId: number }>;
   /** Sends a picture (e.g. one MJ generated). */
   sendPhoto?(chatId: number | string, data: Buffer, mime: string, caption?: string): Promise<{ messageId: number }>;
 }

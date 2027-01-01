@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { ToolRegistry } from '../../../core/tool-registry';
 import type { BrevoClient } from './brevo.client';
+import { renderLetterheadPdf, type LetterDoc } from './letterhead';
 import { renderEmailHtml } from './template';
 
 export interface EmailDraft {
@@ -20,6 +21,8 @@ export type NewspaperProvider = () => Promise<{ name: string; data: Buffer }>;
 export interface EmailController {
   send(id: string, overrides?: { to?: string; subject?: string; body?: string; attachNewspaper?: boolean }): Promise<{ sent_to: string }>;
   discard(id: string): boolean;
+  /** The letterhead PDF of a draft, to look at before sending. */
+  letterhead(id: string): Promise<{ name: string; data: Buffer }>;
 }
 
 interface Stored extends EmailDraft {
@@ -28,6 +31,7 @@ interface Stored extends EmailDraft {
   /** Made in voice mode: an address heard by a microphone can be wrong, so only the on-screen confirm + Send button may send it. */
   voice?: boolean;
   attachNewspaper?: boolean;
+  letter?: LetterDoc;
   at: number;
 }
 
@@ -39,7 +43,20 @@ export interface EmailToolOptions {
   ownerName?: string;
   /** Where today's newspaper PDF comes from, for drafts that attach it. */
   newspaper?: NewspaperProvider;
+  timezone?: string;
 }
+
+const letterhead_pdf = z
+  .object({
+    title: z.string().min(1).max(120).describe('Document title, e.g. "Meeting Summary: Bakery Website"'),
+    content: z
+      .string()
+      .min(1)
+      .max(20000)
+      .describe('The COMPLETE document in Markdown: "## " section headings, short paragraphs, "- " bullets, **bold** for key words, names, amounts and dates, a table for figures. Do not repeat the title, date or company address (they are printed already). Never invent facts.'),
+  })
+  .optional()
+  .describe('Attaches a PDF on the GrowaLabs letterhead. Use it whenever Sir asks for an attachment, PDF, document, letter or letterhead (but not for the newspaper). The email body is then only a short covering note.');
 
 const DRAFT_TTL_MS = 15 * 60_000;
 const today = () => new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -60,6 +77,7 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
   const drafts = new Map<string, Stored>();
   let sentToday = { day: '', count: 0 };
   const fill = (t: string) => t.replace(PLACEHOLDER, ownerName);
+  const makePdf = (l: LetterDoc) => renderLetterheadPdf({ title: fill(l.title), content: fill(l.content) }, { date: new Date(now()), timezone: opts.timezone });
 
   const purge = () => {
     for (const [id, d] of drafts) if (now() - d.at > DRAFT_TTL_MS) drafts.delete(id);
@@ -82,6 +100,7 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
     const wantsPaper = overrides?.attachNewspaper ?? d.attachNewspaper ?? false;
     if (wantsPaper && !opts.newspaper) throw new Error('Today\'s newspaper is not available to attach right now.');
     const attachments = wantsPaper ? [await opts.newspaper!()] : [];
+    if (d.letter) attachments.push(await makePdf(d.letter));
     const r = await brevo.send(to, subject, body, attachments, html, { replyTo: ownerEmail, senderName: `${ownerName} via MJ` });
     sentToday.count++;
     drafts.delete(id);
@@ -96,12 +115,13 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
     schema: z.object({
       subject: z.string().min(1).max(200),
       body: z.string().min(1).max(20000).describe('Plain-text email body'),
+      letterhead_pdf,
     }),
     async run(args) {
       const subject = fill(args.subject);
       const body = fill(args.body);
-      const r = await brevo.send(ownerEmail, subject, body, [], renderEmailHtml(subject, body, { date: today() }));
-      return { sent_to: ownerEmail, message_id: r.messageId ?? null };
+      const r = await brevo.send(ownerEmail, subject, body, args.letterhead_pdf ? [await makePdf(args.letterhead_pdf)] : [], renderEmailHtml(subject, body, { date: today() }));
+      return { sent_to: ownerEmail, message_id: r.messageId ?? null, ...(args.letterhead_pdf ? { attached: 'GrowaLabs letterhead PDF' } : {}) };
     },
   });
 
@@ -115,16 +135,18 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
       to: z.string().trim().max(200).describe('Recipient email address exactly as Sir gave it; an empty string if he gave only a name or you are unsure (he will type it on the card)'),
       subject: z.string().min(1).max(200),
       body: z.string().min(1).max(10000).describe('Plain-text email body, signed with the owner name'),
-      attach_newspaper: z.boolean().optional().describe("true to attach today's MJ TIMES newspaper PDF (when Sir asks to send or attach the news paper / PDF)"),
+      attach_newspaper: z.boolean().optional().describe("true to attach today's MJ TIMES newspaper PDF (when Sir asks to send or attach the news paper / newspaper PDF)"),
+      letterhead_pdf,
     }),
     async run(args, ctx) {
       purge();
       const id = crypto.randomBytes(4).toString('hex');
       const to = EMAIL.test(args.to.trim().toLowerCase()) ? args.to.trim().toLowerCase() : '';
-      const d: Stored = { id, to, subject: fill(args.subject), body: fill(args.body), turnId: ctx.turnId, voice: !!ctx.voice, attachNewspaper: !!args.attach_newspaper && !!opts.newspaper, at: now() };
+      const d: Stored = { id, to, subject: fill(args.subject), body: fill(args.body), turnId: ctx.turnId, voice: !!ctx.voice, attachNewspaper: !!args.attach_newspaper && !!opts.newspaper, letter: args.letterhead_pdf, at: now() };
+      const card = { id, to: d.to, subject: d.subject, body: d.body, attachNewspaper: d.attachNewspaper, ...(d.letter ? { letterhead: { title: d.letter.title } } : {}) };
       drafts.set(id, d);
       if (ctx.onDraft && ctx.voice) {
-        ctx.onDraft({ id, to: d.to, subject: d.subject, body: d.body, attachNewspaper: d.attachNewspaper });
+        ctx.onDraft(card);
         return {
           status: 'draft_ready_not_sent',
           draft_id: id,
@@ -134,7 +156,7 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
         };
       }
       if (ctx.onDraft) {
-        ctx.onDraft({ id, to: d.to, subject: d.subject, body: d.body, attachNewspaper: d.attachNewspaper });
+        ctx.onDraft(card);
         return {
           status: 'draft_ready_not_sent',
           draft_id: id,
@@ -147,6 +169,7 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
         to: d.to,
         subject: d.subject,
         body: d.body,
+        ...(d.letter ? { attached_pdf: d.letter } : {}),
         next: 'Show Sir the recipient, subject and body, and ask: shall I send it? Do NOT call send_drafted_email until Sir replies in a new message.',
       };
     },
@@ -175,5 +198,11 @@ export function registerEmailTools(registry: ToolRegistry, brevo: BrevoClient, o
   return {
     send: async (id, overrides) => ({ sent_to: (await deliver(id, overrides)).sent_to }),
     discard: (id) => drafts.delete(id),
+    letterhead: async (id) => {
+      purge();
+      const letter = drafts.get(id)?.letter;
+      if (!letter) throw new Error('That draft has expired or has no PDF. Ask me to draft it again.');
+      return makePdf(letter);
+    },
   };
 }

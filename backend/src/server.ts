@@ -100,7 +100,7 @@ async function main() {
   let digest: NewsDigestService | undefined;
   if (em.brevoApiKey && em.senderEmail && em.ownerEmail) {
     brevo = new BrevoClient({ apiKey: em.brevoApiKey, senderEmail: em.senderEmail, senderName: em.senderName });
-    emailDrafts = registerEmailTools(registry, brevo, em.ownerEmail, { ownerName: config.ownerName, newspaper: () => digest!.newspaperNow() });
+    emailDrafts = registerEmailTools(registry, brevo, em.ownerEmail, { ownerName: config.ownerName, timezone: config.timezone, newspaper: () => digest!.newspaperNow() });
     logger.info('Email enabled (Brevo): MJ can email the owner');
   } else if (em.brevoApiKey) {
     logger.warn('BREVO_API_KEY is set but BREVO_SENDER_EMAIL or OWNER_EMAIL is missing: email disabled');

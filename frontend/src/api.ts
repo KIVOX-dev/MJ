@@ -190,4 +190,12 @@ export async function fetchSpeech(s: Settings, text: string, voice: string): Pro
 /** Sends an email draft through the server (Brevo) after Sir taps Send. Subject and text may have been edited on the card. */
 export const sendDraft = (s: Settings, id: string, edits?: { to?: string; subject?: string; body?: string }) =>
   call<{ sent_to: string }>(s, '/api/email/send', post({ draft_id: id, ...edits }));
+/** The letterhead PDF of a draft, to check before sending. */
+export async function draftPdf(s: Settings, id: string): Promise<Blob> {
+  const res = await fetch(`${s.url}/api/email/${encodeURIComponent(id)}/letterhead.pdf`, { headers: { Authorization: `Bearer ${s.token}` } }).catch(() => {
+    throw new ApiError('Cannot reach the server. Check your connection and the backend URL.', 0);
+  });
+  if (!res.ok) throw new ApiError(res.status === 404 ? 'This draft has expired. Ask me to draft it again.' : 'The PDF could not be opened. Please try again.', res.status);
+  return res.blob();
+}
 export const discardDraft = (s: Settings, id: string) => call<{ discarded: boolean }>(s, '/api/email/discard', post({ draft_id: id }));

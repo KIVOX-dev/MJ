@@ -190,7 +190,7 @@ export function webChatRouter(deps: WebChatDeps): Router {
       await chat.store.claimInbound(id, deps.ownerChatId, stored || text, 'text');
       // Reminders, memory and tools always act for the owner, whichever chat the message came from.
       const pictures: string[] = [];
-      const draftCards: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean }> = [];
+      const draftCards: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }> = [];
       const fileCards: Array<{ name: string; path: string }> = [];
       const blocks: string[] = [];
       const who = {
@@ -198,7 +198,7 @@ export function webChatRouter(deps: WebChatDeps): Router {
         chatId: deps.ownerChatId,
         ...(raw.voice === true ? { voice: true } : {}),
         ...(deps.getImage ? { onImage: (pid: string) => void pictures.push(pid) } : {}),
-        ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean }) => void draftCards.push(d) } : {}),
+        ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }) => void draftCards.push(d) } : {}),
         ...(chat.mode === 'business' ? { onBlock: (b: string) => void blocks.push(b) } : {}),
         ...(deps.newspaper && chat.mode === 'personal' ? { onFile: (f: { name: string; path: string }) => void fileCards.push(f) } : {}),
       };
@@ -353,6 +353,17 @@ export function webChatRouter(deps: WebChatDeps): Router {
         // expected problems (expired draft, daily limit, mail service refusing) are shown to Sir as they are
         logger.warn({ err: { message: (err as Error).message } }, 'Email send from the app failed');
         res.status(400).json({ error: (err as Error).message.slice(0, 200) });
+      }
+    });
+    r.get('/api/email/:id/letterhead.pdf', async (req, res) => {
+      try {
+        const f = await mail.letterhead(String(req.params.id));
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${f.name.replace(/[^\w .-]/g, '_')}"`);
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(f.data);
+      } catch (err) {
+        res.status(404).json({ error: (err as Error).message.slice(0, 200) });
       }
     });
     r.post('/api/email/discard', json({ limit: '4kb' }), (req, res) => {

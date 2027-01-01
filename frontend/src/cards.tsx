@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Check, CheckCircle2, Mail, Send, Trash2 } from 'lucide-react';
-import { discardDraft, sendDraft, type Settings } from './api';
+import { Check, CheckCircle2, FileText, Mail, Send, Trash2 } from 'lucide-react';
+import { discardDraft, draftPdf, sendDraft, type Settings } from './api';
 import type { DraftData } from './markdown';
 
 type State = 'idle' | 'sending' | 'sent' | 'discarded';
@@ -37,6 +37,7 @@ export function DraftCard({ draft, settings, confirmReceiver = false }: { draft:
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
   const [error, setError] = useState('');
+  const [opening, setOpening] = useState(false);
   const validTo = EMAIL.test(to.trim());
 
   const send = async () => {
@@ -49,6 +50,24 @@ export function DraftCard({ draft, settings, confirmReceiver = false }: { draft:
     } catch (e) {
       setError((e as Error).message);
       setState('idle');
+    }
+  };
+  const openPdf = async () => {
+    setOpening(true);
+    setError('');
+    try {
+      const url = URL.createObjectURL(await draftPdf(settings, draft.id));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `GrowaLabs - ${(draft.letterhead?.title ?? 'Document').replace(/[\\/:*?"<>|]+/g, ' ').trim()}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setOpening(false);
     }
   };
   const discard = async () => {
@@ -115,6 +134,16 @@ export function DraftCard({ draft, settings, confirmReceiver = false }: { draft:
 
       <input className="draft-subject" value={subject} onChange={(e) => setSubject(e.target.value)} aria-label="Subject" maxLength={200} />
       <textarea className="draft-body" value={body} onChange={(e) => setBody(e.target.value)} aria-label="Email text" rows={Math.min(12, Math.max(4, body.split('\n').length + 1))} />
+      {draft.letterhead && (
+        <button className="draft-pdf" onClick={() => void openPdf()} disabled={opening}>
+          <FileText size={20} />
+          <span>
+            <b>{draft.letterhead.title}</b>
+            <small>GrowaLabs letterhead, PDF attached</small>
+          </span>
+          <em>{opening ? 'Opening...' : 'Open'}</em>
+        </button>
+      )}
       {error && <p className="draft-error">{error}</p>}
       <div className="draft-actions">
         <button className="draft-send" onClick={() => void send()} disabled={!confirmed || state === 'sending' || !subject.trim() || !body.trim()}>

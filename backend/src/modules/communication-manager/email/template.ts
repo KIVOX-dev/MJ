@@ -28,10 +28,13 @@ const P = `margin:0 0 14px 0;font-family:${SERIF};font-size:18px;line-height:1.6
 function blocks(text: string): string {
   return text
     .replace(/\r\n/g, '\n')
+    .replace(/^[ \t]*(#{1,4} .+)$/gm, '\n$1\n') // a heading is always its own block
     .trim()
     .split(/\n{2,}/)
     .map((para) => {
       const lines = para.split('\n').map((l) => l.trim()).filter(Boolean);
+      const h = lines.length === 1 ? /^#{1,4}\s+(.+)$/.exec(lines[0]!) : null;
+      if (h) return `<h2 style="margin:22px 0 8px 0;font-family:${SERIF};font-size:20px;line-height:1.3;font-weight:700;color:#0f172a;">${inline(h[1]!)}</h2>`;
       if (lines.length && lines.every((l) => /^([-*•]|\d+[.)])\s+/.test(l))) {
         const ordered = /^\d/.test(lines[0]!);
         const tag = ordered ? 'ol' : 'ul';

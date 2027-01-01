@@ -224,7 +224,8 @@ export function App() {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+    el.style.height = `${Math.min(el.scrollHeight + 1, 140)}px`;
+    el.style.overflowY = el.scrollHeight > 140 ? 'auto' : 'hidden';
   }, [text]);
 
   // ---- chats ----

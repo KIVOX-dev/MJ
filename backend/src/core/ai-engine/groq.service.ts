@@ -34,7 +34,7 @@ export interface ChatClient {
         max_tokens?: number;
         tools?: ToolSpec[];
         tool_choice?: 'auto';
-      }): Promise<{ choices: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }> }>;
+      }): Promise<{ choices: Array<{ finish_reason?: string | null; message?: { content?: string | null; tool_calls?: ToolCall[] } }> }>;
     };
   };
 }
@@ -42,8 +42,14 @@ export interface ChatClient {
 export interface ChatResult {
   content: string | null;
   toolCalls: ToolCall[];
+  /** The reply ran into the token limit, so it stops in the middle. */
+  cut?: boolean;
 }
 
+/** The models like narrow and non-breaking spaces ("6\u202FJan"), which many fonts show as no space at all. */
+export const plainSpaces = (s: string): string => s.replace(/[\u00A0\u2007\u2009\u200A\u202F]/g, ' ').replace(/\u2011/g, '-');
+
+const DEFAULT_MAX_TOKENS = 1024;
 const DEFAULT_RETRY_MS = 20_000;
 /** Longest we will wait for a rate limit to clear before answering, so a chat message is delayed but not abandoned. */
 const MAX_WAIT_MS = 25_000;
@@ -116,6 +122,7 @@ export class GroqService {
     opts: { temperature?: number; maxTokens?: number; tools?: ToolSpec[]; /** override the model chain, e.g. a vision model */ models?: string[] } = {},
   ): Promise<ChatResult> {
     let lastErr: unknown;
+    let maxTokens = opts.maxTokens ?? DEFAULT_MAX_TOKENS;
     for (let round = 0; round < 2; round++) {
       let limited = false;
       let soonest = Infinity;
@@ -127,25 +134,32 @@ export class GroqService {
           continue;
         }
         let limitedKeys = 0;
-        for (const idx of keys) {
+        for (let k = 0; k < keys.length; k++) {
+          const idx = keys[k]!;
           try {
             const res = await this.clients[idx]!.chat.completions.create({
               model,
               messages,
               temperature: opts.temperature ?? 0.4,
-              max_tokens: opts.maxTokens ?? 1024,
+              max_tokens: maxTokens,
               ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' as const } : {}),
             });
             const m = res.choices[0]?.message;
-            const toolCalls = m?.tool_calls ?? [];
-            const content = m?.content?.trim() || null;
+            const toolCalls = (m?.tool_calls ?? []).map((c) => ({ ...c, function: { ...c.function, arguments: plainSpaces(c.function.arguments) } }));
+            const content = plainSpaces(m?.content ?? '').trim() || null;
             if (!content && !toolCalls.length) throw new Error('Groq returned an empty completion');
-            return { content, toolCalls };
+            return { content, toolCalls, ...(res.choices[0]?.finish_reason === 'length' ? { cut: true } : {}) };
           } catch (err) {
             lastErr = err;
             const status = statusOf(err);
             // Never log keys; log only index/model/status.
             logger.warn({ keyIndex: idx, model, status }, 'Groq call failed, trying fallback');
+            if (status === 413 && maxTokens > DEFAULT_MAX_TOKENS) {
+              // the question plus the room for a long answer is over the per-minute limit: ask for a shorter answer
+              maxTokens = DEFAULT_MAX_TOKENS;
+              k--;
+              continue;
+            }
             if (status === 429) {
               const until = this.now() + retryAfterMs(err);
               this.cooldownUntil.set(`${idx}:${model}`, until);

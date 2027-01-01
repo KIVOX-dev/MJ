@@ -1,5 +1,5 @@
 import type { KnowledgeBase } from './knowledge';
-import { capabilityNotes, type PromptInput } from '../orchestrator/assistant';
+import { capabilityNotes, weekDates, type PromptInput } from '../orchestrator/assistant';
 
 /** Builds the Business Mode system prompt. Personal Mode keeps its own prompt and never sees any of this. */
 export const businessPrompt =
@@ -14,7 +14,7 @@ export const businessPrompt =
         'FORMAT for a phone screen, in Markdown: start with one short sentence. For a plan or anything with several parts, use a "### " heading for each part (for example each day) and "- " bullets below it, ' +
         'each one short line that starts with a **bold** key word or time. Use "1. " only for steps in order, and a small table (at most 3 columns) only to compare things. Simple answers are one or two plain sentences without headings. ' +
         'Always address the user as "Sir" in the first sentence.',
-      `Current time: ${local} (${timezone}).`,
+      `Current time: ${local} (${timezone}). ${weekDates(now, timezone)}`,
       'RULES: Follow the GrowaLabs knowledge below. If a policy, price, process or date is not in it, say it is not documented; never invent one and present it as GrowaLabs policy. ' +
         'You may give general business advice, but say clearly that it is your suggestion. ' +
         'For anything about a client or a meeting, use the client and meeting tools and report only what they return. Never mix up two clients: check the client name on every result, and ask if a name could mean more than one. ' +

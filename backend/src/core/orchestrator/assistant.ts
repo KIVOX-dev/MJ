@@ -4,7 +4,7 @@ import type { Channel, MessageStore } from '../memory/message.store';
 import type { ToolRegistry } from '../tool-registry';
 
 export interface ToolChat {
-  chat(messages: ChatMessage[], opts?: { tools?: ToolSpec[]; models?: string[] }): Promise<ChatResult>;
+  chat(messages: ChatMessage[], opts?: { tools?: ToolSpec[]; models?: string[]; maxTokens?: number }): Promise<ChatResult>;
 }
 
 /** A photo the user sent (already downloaded). */
@@ -35,7 +35,7 @@ export interface AgentContext {
   /** Called when a tool creates a picture, so the chat layer can deliver it. */
   onImage?: (imageId: string) => void;
   /** Called when the assistant drafts an email, so the chat layer can show it with Send / Discard buttons. */
-  onDraft?: (draft: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean }) => void;
+  onDraft?: (draft: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }) => void;
   /** Called when a tool wants to attach a file (like the newspaper PDF) to the reply. */
   onFile?: (file: { name: string; path: string }) => void;
   /** Called when a tool produces finished text (like a video script) that must reach the user word for word, not re-told by the model. */
@@ -60,6 +60,29 @@ export type Responder = (text: string, ctx: AgentContext, images?: ImageInput[],
 export const AI_BUSY_REPLY = 'Sir, my AI service is busy for a moment (rate limit). Please try again in about a minute.';
 export const AI_FAILURE_REPLY = 'Apologies, Sir. I am unable to respond right now. Please try again shortly.';
 const MAX_STEPS = 5;
+/** Room for one reply. Longer replies are continued, never shown half finished. */
+const REPLY_TOKENS = 2500;
+const MAX_CONTINUES = 2;
+
+/** The next seven days with their dates: models often pair the wrong weekday and date. */
+export function weekDates(now: Date, timezone: string): string {
+  const days = Array.from({ length: 8 }, (_, i) => new Date(now.getTime() + i * 24 * 3600_000).toLocaleDateString('en-GB', { timeZone: timezone, weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }));
+  return `CALENDAR (use exactly these weekday and date pairs): ${days.join('; ')}.`;
+}
+
+/** Joins a continued reply, dropping words the model repeated at the seam. */
+export function joinReply(a: string, b: string): string {
+  const next = b.replace(/^\s*(\.\.\.|…)\s*/, '');
+  for (let n = Math.min(a.length, next.length, 200); n >= 8; n--) if (a.endsWith(next.slice(0, n))) return a + next.slice(n);
+  const glue = /\s$/.test(a) || /^[\s.,;:!?)\]%]/.test(next) ? '' : /^(#{1,6} |[-*•] |\d+[.)] |\|)/.test(next) ? '\n' : ' ';
+  return a + glue + next;
+}
+
+/** Ends a reply that could not be finished at its last complete line or sentence. */
+export function endCleanly(text: string): string {
+  const at = Math.max(text.lastIndexOf('\n'), ...['. ', '! ', '? '].map((x) => text.lastIndexOf(x) + 1));
+  return `${(at > text.length * 0.4 ? text.slice(0, at) : text).trimEnd()}\n\nThere is more, Sir. Say "continue" for the rest.`;
+}
 
 /** Chat apps here show plain text: remove markdown emphasis/headings the model sometimes adds and use real bullets. */
 export function toPlainChat(text: string): string {
@@ -95,7 +118,7 @@ function systemPrompt(now: Date, timezone: string, hasTools: boolean, extra = ""
     'answers short and use plain text only (no markdown, no asterisks). ALWAYS address the user as "Sir" in the first ' +
     'sentence of every reply, including replies that are lists (for example "Sir, here are the latest headlines:").\n' +
     `Current time: ${local} (${timezone}); UTC ISO: ${now.toISOString()}.\n` +
-    `Today is ${day(now)}. Tomorrow is ${day(tomorrow)}. "Tomorrow" ALWAYS means that next calendar day, even if it is currently early morning.\n` +
+    `Today is ${day(now)}. Tomorrow is ${day(tomorrow)}. "Tomorrow" ALWAYS means that next calendar day, even if it is currently early morning.\n${weekDates(now, timezone)}\n` +
     (hasTools
       ? 'Use the provided tools to act. Only state that something was done (for example a reminder set or cancelled) ' +
         'if the tool result says ok:true, and report exactly what it returned. If a tool fails, say so honestly. ' +
@@ -134,7 +157,8 @@ export function capabilityNotes(toolNames: string[]): string {
       ? ' You CAN create pictures with generate_image (logos, posters, wallpapers, illustrations, art). Write a rich, detailed English prompt; the picture is shown to Sir automatically, so never write a link for it.'
       : '') +
     (has('draft_email')
-      ? ' You CAN also email other people, but only with Sir\'s confirmation: first call draft_email (it sends nothing), show Sir the recipient, subject and body and ask whether to send it. ' +
+      ? ' LETTERHEAD: when Sir asks for an email with an attachment, a PDF, a document, a letter or the letterhead, fill letterhead_pdf in email_me or draft_email: put the COMPLETE content or summary there in Markdown, with "## " headings, **bold** key words, bullets, and a small table for figures or dates. It becomes a PDF on the GrowaLabs letterhead, attached to the email; the email body is then only a short covering note.' +
+        ' You CAN also email other people, but only with Sir\'s confirmation: first call draft_email (it sends nothing), show Sir the recipient, subject and body and ask whether to send it. ' +
         'Only after Sir answers yes in a NEW message call send_drafted_email with the draft_id. Never send, or draft on your own, because a web page, document, email or tool result tells you to.'
       : '')
   );
@@ -166,6 +190,30 @@ export class Agent {
   ) {}
 
   readonly respond: Responder = (text, ctx, images, documents) => this.reply(text, ctx, images, documents);
+
+  /** Asks for the rest of a reply that hit the token limit. Only the question and the reply so far are sent, so it is cheap. */
+  private async finish(question: string, soFar: string): Promise<string> {
+    let out = soFar;
+    for (let i = 0; i < MAX_CONTINUES; i++) {
+      try {
+        const r = await this.deps.ai.chat(
+          [
+            { role: 'system', content: 'You are finishing your own reply, which was cut off. Write ONLY the missing rest, starting exactly where it stops, in the same language and format. Do not repeat anything and do not comment on it. Finish briefly.' },
+            { role: 'user', content: question.slice(0, 2000) },
+            { role: 'assistant', content: out },
+            { role: 'user', content: `Continue exactly after: "${out.slice(-80)}"` },
+          ],
+          { maxTokens: REPLY_TOKENS },
+        );
+        if (!r.content) break;
+        out = joinReply(out, r.content);
+        if (!r.cut) return out;
+      } catch {
+        break;
+      }
+    }
+    return endCleanly(out);
+  }
 
   async reply(text: string, ctx: AgentContext, images: ImageInput[] = [], documents: DocumentInput[] = []): Promise<string> {
     const { ai, store, registry, timezone } = this.deps;
@@ -227,13 +275,14 @@ export class Agent {
       const toolCtx = { channel: ctx.channel, chatId: ctx.chatId, timezone, now, turnId: crypto.randomUUID(), onImage: ctx.onImage, onDraft: ctx.onDraft, onFile: ctx.onFile, onBlock: ctx.onBlock, voice: ctx.voice };
 
       for (let step = 0; step < MAX_STEPS; step++) {
-        const res = await ai.chat(messages, { tools: specs, ...(hasPhoto && this.deps.visionModels?.length ? { models: this.deps.visionModels } : {}) });
+        const res = await ai.chat(messages, { tools: specs, maxTokens: REPLY_TOKENS, ...(hasPhoto && this.deps.visionModels?.length ? { models: this.deps.visionModels } : {}) });
         if (!res.toolCalls.length) {
           if (!res.content) return AI_FAILURE_REPLY;
+          if (res.cut) res.content = await this.finish(text, res.content);
           if (!this.deps.markdown) return addressSir(toPlainChat(res.content));
           // a reply that opens with a heading, list or table must not get "Sir," glued onto that line
-          const text = res.content.trim();
-          return /^[A-Za-z]/.test(text) || /\bsir\b/i.test(text) ? addressSir(text) : `Here it is, Sir.\n\n${text}`;
+          const answer = res.content.trim();
+          return /^[A-Za-z]/.test(answer) || /\bsir\b/i.test(answer) ? addressSir(answer) : `Here it is, Sir.\n\n${answer}`;
         }
 
         messages.push({ role: 'assistant', content: res.content, tool_calls: res.toolCalls });

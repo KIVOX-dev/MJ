@@ -70,8 +70,11 @@ export function tidyLists(text: string): string {
   return out.join('\n');
 }
 
+/** Narrow and non-breaking spaces are missing in the app's font, so "6 Jan" looked like "6Jan". */
+const plainSpaces = (s: string) => s.replace(/[\u00A0\u2007\u2009\u200A\u202F]/g, ' ').replace(/\u2011/g, '-');
+
 export function renderMarkdown(text: string): string {
-  const html = marked.parse(tidyLists(text), { async: false, breaks: true }) as string;
+  const html = marked.parse(tidyLists(plainSpaces(text)), { async: false, breaks: true }) as string;
   return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'script', 'iframe', 'object', 'embed', 'form', 'input'], FORBID_ATTR: ['style', 'srcset'] });
 }
 
@@ -80,6 +83,8 @@ export interface DraftData {
   to: string;
   subject: string;
   body: string;
+  /** A PDF on the GrowaLabs letterhead goes with this email. */
+  letterhead?: { title: string };
 }
 
 const FENCE = /```mj-email\n([\s\S]*?)\n```/g;

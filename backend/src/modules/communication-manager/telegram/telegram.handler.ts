@@ -145,13 +145,13 @@ export async function processTelegramUpdate(update: TgUpdate, deps: TelegramHand
     const fromId = String(msg.from.id);
     // Pictures the assistant generates while answering are sent right after the text reply.
     const generated: string[] = [];
-    const drafted: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean }> = [];
+    const drafted: Array<{ id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }> = [];
     let wantsPaper = false;
     const rctx: AgentContext = {
       channel: 'telegram',
       chatId: fromId,
       ...(deps.getImage ? { onImage: (pid: string) => void generated.push(pid) } : {}),
-      ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean }) => void drafted.push(d) } : {}),
+      ...(deps.emailDrafts ? { onDraft: (d: { id: string; to: string; subject: string; body: string; attachNewspaper?: boolean; letterhead?: { title: string } }) => void drafted.push(d) } : {}),
       ...(deps.sendNewspaper ? { onFile: () => void (wantsPaper = true) } : {}),
     };
     const sendPaper = async () => {
@@ -161,7 +161,11 @@ export async function processTelegramUpdate(update: TgUpdate, deps: TelegramHand
     };
     const sendDrafts = async () => {
       for (const d of drafted.splice(0)) {
-        await deps.sender.sendText(msg.chat.id, `✉️ Draft email\n\nTo: ${d.to}\nSubject: ${d.subject}\n\n${d.body}${d.attachNewspaper ? '\n\n📎 Today\'s MJ TIMES (PDF) will be attached' : ''}`, {
+        if (d.letterhead && deps.emailDrafts && deps.sender.sendDocument) {
+          const pdf = await deps.emailDrafts.letterhead(d.id).catch((e: Error) => void logger.warn({ err: { message: e.message } }, 'Could not make the letterhead preview'));
+          if (pdf) await deps.sender.sendDocument(msg.chat.id, pdf.data, pdf.name).catch((e: Error) => logger.warn({ err: { message: e.message } }, 'Could not send the letterhead preview'));
+        }
+        await deps.sender.sendText(msg.chat.id, `✉️ Draft email\n\nTo: ${d.to}\nSubject: ${d.subject}\n\n${d.body}${d.attachNewspaper ? '\n\n📎 Today\'s MJ TIMES (PDF) will be attached' : ''}${d.letterhead ? `\n\n📎 GrowaLabs letterhead PDF attached: ${d.letterhead.title}` : ''}`, {
           buttons: [
             { text: '✅ Send', data: `mail:send:${d.id}` },
             { text: '🗑 Discard', data: `mail:drop:${d.id}` },
