@@ -55,6 +55,9 @@ Leave `DNS_SERVERS` unset unless Atlas SRV lookups fail.
 MongoDB Atlas → Network Access must allow AppSail's egress IPs (use `0.0.0.0/0` on the free tier,
 protected by a strong DB password, since AppSail egress IPs aren't fixed).
 
+Business Mode (clients, meetings, transcription) needs two more settings and a second AppSail service: see
+[BUSINESS-MODE.md](BUSINESS-MODE.md).
+
 ## 4. Vercel frontend
 
 - Import the repo in Vercel and set **Root Directory = `frontend`** (framework preset: Vite; `frontend/vercel.json` is included).

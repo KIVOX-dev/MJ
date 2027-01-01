@@ -101,6 +101,7 @@ export class MeetingProcessor {
         { $push: { lines: { $each: lines } }, $set: { speakers, engine: r.engine, ...(r.language && lines.length ? { language: r.language } : {}), progress: next } },
       );
       if (!w.matchedCount) throw new Lost();
+      await hold({ attempts: 0, error: '' }); // progress was made: earlier interruptions no longer count
     }
   }
 
