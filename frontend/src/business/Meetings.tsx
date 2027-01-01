@@ -485,7 +485,7 @@ function NewMeeting({ settings, clientId, onCreated }: { settings: Settings; cli
         Meeting title
         <input value={f.title} maxLength={160} placeholder="e.g. Website requirements" onChange={(e) => setF({ ...f, title: e.target.value })} />
       </label>
-      <div className="btn-row">
+      <div className="stack">
         <label className="field">
           Date and time
           <input type="datetime-local" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />

@@ -4,7 +4,7 @@ import type { ToolRegistry } from '../../core/tool-registry';
 import { clock } from './analysis';
 import type { BusinessService } from './business.service';
 
-const day = (d: unknown) => new Date(d as string).toISOString().slice(0, 10);
+const day = (d: unknown, timeZone: string) => new Date(d as string).toLocaleDateString('en-CA', { timeZone });
 
 /** What the Business Mode assistant can look up. Everything is read through one client at a time, so clients are never mixed. */
 export function registerBusinessTools(registry: ToolRegistry, service: BusinessService, knowledge: KnowledgeBase): void {
@@ -24,21 +24,21 @@ export function registerBusinessTools(registry: ToolRegistry, service: BusinessS
     name: 'find_clients',
     description: 'List clients, or search them by name or company. Returns the client_id the other client tools need.',
     schema: z.object({ search: z.string().max(100).optional() }),
-    async run({ search }) {
+    async run({ search }, { timezone }) {
       const rows = await service.listClients(search);
-      return { count: rows.length, clients: rows.slice(0, 30).map((c) => ({ client_id: c.id, name: c.name, company: c.company, meetings: c.meetings, last_meeting: c.lastMeeting ? day(c.lastMeeting) : null, open_action_items: c.openActions })) };
+      return { count: rows.length, clients: rows.slice(0, 30).map((c) => ({ client_id: c.id, name: c.name, company: c.company, meetings: c.meetings, last_meeting: c.lastMeeting ? day(c.lastMeeting, timezone) : null, open_action_items: c.openActions })) };
     },
   });
   registry.register({
     name: 'client_history',
     description: "One client's details, meetings (newest first, with summaries) and outstanding action items.",
     schema: z.object({ client_id: z.string().max(40) }),
-    async run({ client_id }) {
+    async run({ client_id }, { timezone }) {
       const client = await service.getClient(client_id);
       const [meetings, actions] = await Promise.all([service.listMeetings({ clientId: client_id, limit: 15 }), service.listActions({ clientId: client_id, open: true })]);
       return {
         client: { name: client.name, company: client.company, email: client.email, phone: client.phone, notes: String(client.notes).slice(0, 1000) },
-        meetings: meetings.map((m) => ({ meeting_id: m.id, title: (m as { title?: string }).title, date: day((m as { date?: unknown }).date), status: m.status, summary: m.summary.slice(0, 500) })),
+        meetings: meetings.map((m) => ({ meeting_id: m.id, title: (m as { title?: string }).title, date: day((m as { date?: unknown }).date, timezone), status: m.status, summary: m.summary.slice(0, 500) })),
         open_action_items: actions.slice(0, 30).map((a) => ({ task: (a as { task?: string }).task, owner: (a as { owner?: string }).owner || 'Not specified', due: (a as { due?: string }).due || 'Not specified', status: (a as { status?: string }).status })),
       };
     },

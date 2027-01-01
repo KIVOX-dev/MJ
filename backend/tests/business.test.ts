@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { z } from 'zod';
 import { createApp } from '../src/app';
 import { webChatRouter } from '../src/routes/web.routes';
 import { businessRouter } from '../src/routes/business.routes';
@@ -16,6 +17,7 @@ import type { ChatMessage } from '../src/core/ai-engine/groq.service';
 import { analyseMeeting, splitTranscript } from '../src/modules/business/analysis';
 import { matchSpeakers } from '../src/modules/business/speakers';
 import { sniffAudio } from '../src/modules/business/audio.store';
+import { unsupportedFigures } from '../src/modules/business/video.tools';
 import type { BusinessService } from '../src/modules/business/business.service';
 
 const TOKEN = 'web-token-1234567890';
@@ -203,5 +205,17 @@ describe('business API protection', () => {
     const body = { requestId: crypto.randomUUID(), clientId: 'a'.repeat(24), title: 'T', date: new Date().toISOString(), source: 'recording' };
     expect((await request(app).post('/api/business/meetings').set(auth).send(body)).status).toBe(400);
     expect(service.createMeeting).not.toHaveBeenCalled();
+  });
+});
+
+describe('video workflow', () => {
+  it('spots figures that are in no source', () => {
+    expect(unsupportedFigures('30% more clicks, a ₹50 fee and 18 % GST', 'GST is 18% here')).toEqual(['30%', '₹50']);
+  });
+  it('lets a tool give the final reply, so the model cannot retell its text', async () => {
+    const registry = new ToolRegistry().register({ name: 't', description: 'd', schema: z.object({}), run: async () => ({ final_reply: 'Sir, done.' }) });
+    const chat = vi.fn().mockResolvedValue({ content: null, toolCalls: [{ id: '1', type: 'function', function: { name: 't', arguments: '{}' } }] });
+    expect(await new Agent({ ai: { chat }, store: memStore(), registry, timezone: 'Asia/Kolkata' }).reply('go', { channel: 'telegram', chatId: '1' })).toBe('Sir, done.');
+    expect(chat).toHaveBeenCalledTimes(1);
   });
 });

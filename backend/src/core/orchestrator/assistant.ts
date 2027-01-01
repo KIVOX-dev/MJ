@@ -232,6 +232,8 @@ export class Agent {
         for (const call of res.toolCalls) {
           const result = await registry.execute(call.function.name, call.function.arguments, toolCtx);
           logger.info({ tool: call.function.name, ok: result.ok }, 'Tool executed');
+          // The tool has already shown its full text to the user: answer with its own short note, so the model cannot retell it differently.
+          if (result.ok && typeof result.final_reply === 'string') return result.final_reply;
           messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
         }
       }

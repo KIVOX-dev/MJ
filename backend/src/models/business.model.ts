@@ -98,7 +98,7 @@ actionItemSchema.index({ meetingId: 1 });
 export const ActionItemModel = model('ActionItem', actionItemSchema);
 
 const videoRunSchema = new Schema(
-  { topic: { type: String, required: true }, format: { type: String, default: '' }, ideas: String, script: String, check: String, createdAt: { type: Date, default: Date.now, expires: 90 * 24 * 3600 } },
+  { topic: { type: String, required: true }, format: { type: String, default: '' }, ideas: String, script: String, check: String, unconfirmed: [String], createdAt: { type: Date, default: Date.now, expires: 90 * 24 * 3600 } },
   { versionKey: false },
 );
 export const VideoRunModel = model('VideoRun', videoRunSchema);
