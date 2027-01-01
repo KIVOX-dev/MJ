@@ -139,15 +139,7 @@ export const renameSession = (s: Settings, id: string, title: string) => call<{ 
 export const deleteSession = (s: Settings, id: string) => call<{ ok: boolean }>(s, `/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
 // ---- mode ----
-/** The selected mode, or null when the server is an older version without Business Mode. */
-export const getMode = (s: Settings) =>
-  call<{ mode: Mode }>(s, '/api/mode').then(
-    (r) => r.mode,
-    (e: Error) => {
-      if (e.message === 'not_found') return null;
-      throw e;
-    },
-  );
+export const getMode = (s: Settings) => call<{ mode: Mode }>(s, '/api/mode');
 export const saveMode = (s: Settings, mode: Mode) => call<{ mode: Mode }>(s, '/api/mode', { method: 'PUT', body: JSON.stringify({ mode }) });
 
 // ---- voice ----
