@@ -23,7 +23,8 @@ import { DraftCard } from './cards';
 import { VoiceMode } from './VoiceMode';
 import { ImageCreating, wantsImage, type Aspect } from './creating';
 import { MAX_FILES, prepareFile, type Pending } from './attach';
-import { Meetings } from './business/Meetings';
+import { Meetings, hms, useRecorder } from './business/Meetings';
+import { restoreRecording } from './business/recorder';
 import { NotificationsPanel, SettingsPanel } from './panels';
 import { refreshSubscription, registerServiceWorker, writeSwConfig } from './push';
 import { canRecord, canSpeak, isFailureReply, readSpeakPref, readSttLang, speak, startRecording, stopSpeaking, unlockSpeech, writeSpeakPref, type Recording } from './voice';
@@ -66,7 +67,9 @@ export function App() {
   const [drawer, setDrawer] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [mode, setMode] = useState<Mode>(() => (store.get(MODE_KEY) === 'business' ? 'business' : 'personal'));
-  const [meetings, setMeetings] = useState(false);
+  /** The Meetings screen: closed, its start page, or one meeting. */
+  const [meetings, setMeetings] = useState<boolean | string>(false);
+  const recorder = useRecorder();
   const [activeId, setActiveId] = useState<string>(() => store.get(activeKey(mode)) || MAIN[mode].id);
   const [chats, setChats] = useState<Record<string, Msg[]>>({});
   const [text, setText] = useState('');
@@ -124,6 +127,11 @@ export function App() {
     void writeSwConfig(settings);
     void getPushStatus(settings).then((s) => setUnread(s.unread)).catch(() => undefined);
     void refreshSubscription(settings);
+  }, [settings]);
+
+  // A meeting recording that was not completely sent when the app was closed.
+  useEffect(() => {
+    if (settings.token) void restoreRecording(settings);
   }, [settings]);
 
   // The chat list belongs to the selected mode.
@@ -484,6 +492,16 @@ export function App() {
           </button>
         )}
       </div>
+      {recorder && (
+        <button className="rec-pill" onClick={() => {
+            if (mode !== 'business') switchMode('business');
+            setMeetings(recorder.meetingId);
+          }}>
+          {recorder.phase === 'recording' && <span className="rec-dot" />}
+          <span>{recorder.phase === 'recording' ? 'Recording a meeting' : recorder.phase === 'sending' ? 'Sending a meeting' : 'A meeting needs attention'}</span>
+          <span>{recorder.kind === 'recording' ? hms(recorder.seconds) : `${recorder.sent}/${recorder.total}`}</span>
+        </button>
+      )}
 
       <main
         ref={streamRef}
@@ -670,7 +688,7 @@ export function App() {
 
       {voiceOpen && <VoiceMode settings={settings} ask={(t) => send(t, { quiet: true, voice: true })} onClose={() => setVoiceOpen(false)} />}
 
-      {meetings && <Meetings settings={settings} onClose={() => setMeetings(false)} />}
+      {meetings && <Meetings settings={settings} openId={typeof meetings === 'string' ? meetings : undefined} onClose={() => setMeetings(false)} />}
 
       {lightbox && (
         <div className="lightbox" onClick={() => setLightbox(null)}>
