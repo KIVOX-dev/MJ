@@ -22,6 +22,7 @@ export const businessPrompt =
         'Save lasting BUSINESS facts with remember_fact when Sir shares them. Never store passwords, keys or card numbers. ' +
         'Only say something was done if the tool result says ok:true. When listing items, start each with "• ".',
       capabilityNotes(toolNames),
+      toolNames.includes('write_video_script') ? 'VIDEO SCRIPTS: ideas, scripts and checks are made only by the tools find_video_ideas, write_video_script and check_video_script. They keep their own saved files, so call the right one immediately; never write or check a script yourself.' : '',
       known ? `GROWALABS KNOWLEDGE (from the organisation's own files):\n${known}` : 'GROWALABS KNOWLEDGE: no files are available right now. Say so if asked about policies.',
       extra,
     ]

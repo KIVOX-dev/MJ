@@ -83,7 +83,7 @@ export function registerVideoTools(registry: ToolRegistry, { ai, knowledge, read
   });
   registry.register({
     name: 'write_video_script',
-    description: 'Video crew step 2: writes the script, caption and WhatsApp version for the latest ideas, or corrects the script after a check.',
+    description: 'Video crew step 2: writes the script, caption and WhatsApp version for the latest ideas, or corrects the script after a check. The ideas and earlier scripts are saved on the server and loaded by themselves: call this at once when Sir says "write the script" or "fix the script", without asking which idea (the pick is used unless he names another).',
     schema: z.object({ request: z.string().max(500).optional().describe('What Sir wants: another idea number, a language, or a change') }),
     async run({ request }, ctx) {
       const run = await latest();
@@ -99,7 +99,7 @@ export function registerVideoTools(registry: ToolRegistry, { ai, knowledge, read
   });
   registry.register({
     name: 'check_video_script',
-    description: 'Video crew step 3: checks the latest script for wrong facts, promises, client details and other banned content.',
+    description: 'Video crew step 3: checks the latest script for wrong facts, promises, client details and other banned content. The saved script is loaded by itself: call this at once when Sir says "check the script".',
     schema: z.object({}),
     async run(_a, ctx) {
       const run = await latest();
