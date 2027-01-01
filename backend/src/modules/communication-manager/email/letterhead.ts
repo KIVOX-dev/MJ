@@ -121,11 +121,11 @@ async function layout(d: LetterDoc, o: Options, k: number): Promise<{ text: Buff
       pdf.y = y;
       for (const t of item.tokens) {
         if (t.type === 'list') {
-          pdf.y += 3;
+          pdf.y += 3 * k;
           list(t as Tokens.List, x + indent);
         } else if ('tokens' in t && t.tokens) write(runs(t.tokens), x + indent, LEFT + WIDTH - x - indent);
       }
-      pdf.y += 3.5;
+      pdf.y += 3.5 * k;
     });
   };
 
@@ -135,8 +135,8 @@ async function layout(d: LetterDoc, o: Options, k: number): Promise<{ text: Buff
     const sum = weight.reduce((a, b) => a + b, 0);
     const widths = weight.map((w) => (w / sum) * WIDTH);
     const draw = (row: Run[][], head: boolean) => {
-      pdf.fontSize(9.5);
-      const h = Math.max(...row.map((c, i) => pdf.font('b').heightOfString(plain(c) || ' ', { width: widths[i]! - 14, lineGap: 2 }))) + 12;
+      pdf.fontSize(9.5 * k);
+      const h = Math.max(...row.map((c, i) => pdf.font('b').heightOfString(plain(c) || ' ', { width: widths[i]! - 14, lineGap: 2 }))) + 12 * k;
       if (pdf.y + h > END) {
         pdf.addPage();
         if (!head) draw(rows[0]!, true);
@@ -145,7 +145,7 @@ async function layout(d: LetterDoc, o: Options, k: number): Promise<{ text: Buff
       let x = LEFT;
       if (head) pdf.rect(LEFT, y, WIDTH, h).fill(TINT);
       row.forEach((c, i) => {
-        pdf.y = y + 6;
+        pdf.y = y + 6 * k;
         write(c, x + 7, widths[i]! - 14, { size: 9.5, bold: head, color: head ? DEEP : undefined, gap: 2 });
         x += widths[i]!;
       });
@@ -154,7 +154,7 @@ async function layout(d: LetterDoc, o: Options, k: number): Promise<{ text: Buff
     };
     pdf.y += 2;
     rows.forEach((r, i) => draw(r, i === 0));
-    pdf.y += 10;
+    pdf.y += 10 * k;
   };
 
   const block = (t: Token) => {
@@ -164,34 +164,34 @@ async function layout(d: LetterDoc, o: Options, k: number): Promise<{ text: Buff
       pdf.y += pdf.y > TOP + 1 ? s.gap * k : 0;
       room(s.size + 34); // never leave a heading alone at the bottom
       write(runs(h.tokens), LEFT, WIDTH, { size: s.size, color: s.color, bold: true });
-      pdf.y += 3;
+      pdf.y += 3 * k;
     } else if (t.type === 'paragraph' || t.type === 'text') {
       room(16);
       write(runs((t as Tokens.Paragraph).tokens ?? [t]), LEFT, WIDTH);
-      pdf.y += 7;
+      pdf.y += 7 * k;
     } else if (t.type === 'list') {
       list(t as Tokens.List, LEFT);
-      pdf.y += 5;
+      pdf.y += 5 * k;
     } else if (t.type === 'table') table(t as Tokens.Table);
     else if (t.type === 'blockquote') {
       for (const x of (t as Tokens.Blockquote).tokens) write(runs('tokens' in x ? x.tokens : [x]), LEFT + 14, WIDTH - 14, { color: MUTED });
-      pdf.y += 7;
+      pdf.y += 7 * k;
     } else if (t.type === 'hr') {
       room(16);
       pdf.moveTo(LEFT, pdf.y + 4).lineTo(LEFT + WIDTH, pdf.y + 4).lineWidth(0.7).stroke(LINE);
       pdf.y += 13;
     } else if (t.type === 'code') {
       write([{ text: (t as Tokens.Code).text, bold: false }], LEFT, WIDTH);
-      pdf.y += 7;
+      pdf.y += 7 * k;
     }
   };
 
   const date = (o.date ?? new Date()).toLocaleDateString('en-IN', { timeZone: o.timezone ?? 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' });
   write([{ text: date, bold: false }], LEFT, WIDTH, { size: 9.5, color: MUTED });
-  pdf.y += 8;
+  pdf.y += 8 * k;
   write([{ text: title, bold: true }], LEFT, WIDTH, { size: 19, color: INK, gap: 1 });
   pdf.rect(LEFT, pdf.y + 5, 46, 2.6).fill(BRAND);
-  pdf.y += 20;
+  pdf.y += 20 * k;
   const tokens = marked.lexer(toMarkdown(d.content), { gfm: true, breaks: true });
   // the model often repeats the title as the first heading
   const first = tokens.find((t) => t.type !== 'space');
@@ -214,13 +214,20 @@ async function layout(d: LetterDoc, o: Options, k: number): Promise<{ text: Buff
 export async function renderLetterheadPdf(d: LetterDoc, o: Options = {}): Promise<{ name: string; data: Buffer }> {
   let doc = await layout(d, o, 1);
   if (doc.pages > 1 && doc.lastY < TOP + 110) {
-    const tighter = await layout(d, o, 0.92);
-    if (tighter.pages < doc.pages) doc = tighter;
+    for (const k of [0.94, 0.88]) {
+      const tighter = await layout(d, o, k);
+      if (tighter.pages < doc.pages) {
+        doc = tighter;
+        break;
+      }
+    }
   }
   const { title, pages } = doc;
 
   const out = await PdfLib.create();
-  const [paper] = await out.embedPdf(await readFile(assets('letterhead', 'growalabs.pdf')));
+  const [paper] = await out.embedPdf(await readFile(assets('letterhead', 'growalabs.pdf')).catch(() => {
+    throw new Error('The GrowaLabs letterhead file is missing on the server.');
+  }));
   for (const page of await out.embedPdf(doc.text, Array.from({ length: pages }, (_, i) => i))) {
     const p = out.addPage(PAGE);
     p.drawPage(paper!, { x: 0, y: 0, width: PAGE[0], height: PAGE[1] });
