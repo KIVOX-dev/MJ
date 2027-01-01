@@ -112,3 +112,21 @@ describe('long replies', () => {
     expect(r).toEqual({ content: 'Wednesday 6 Jan', toolCalls: [], cut: true });
   });
 });
+
+describe('a draft that was only described', () => {
+  it('makes the model use the tool instead of pretending', async () => {
+    const { registry, cards } = (() => {
+      const registry = new ToolRegistry();
+      registerEmailTools(registry, { send: vi.fn() } as never, 'owner@example.com');
+      return { registry, cards: [] as unknown[] };
+    })();
+    const chat = vi
+      .fn()
+      .mockResolvedValueOnce({ content: 'Sir, here is the draft.\n**To:** a@example.com\n**Subject:** Plan\nShall I send it?', toolCalls: [] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', type: 'function', function: { name: 'draft_email', arguments: JSON.stringify({ to: 'a@example.com', subject: 'Plan', body: 'Attached.' }) } }] })
+      .mockResolvedValueOnce({ content: 'The draft is ready, Sir.', toolCalls: [] });
+    const agent = new Agent({ ai: { chat } as never, store: { recent: async () => [] } as never, registry, timezone: 'Asia/Kolkata', markdown: true });
+    expect(await agent.reply('send this as a mail attachment', { channel: 'telegram', chatId: '1', onDraft: (d) => void cards.push(d) })).toBe('The draft is ready, Sir.');
+    expect(cards).toHaveLength(1);
+  });
+});

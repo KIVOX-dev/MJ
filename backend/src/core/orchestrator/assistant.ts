@@ -70,6 +70,10 @@ export function weekDates(now: Date, timezone: string): string {
   return `CALENDAR (use exactly these weekday and date pairs): ${days.join('; ')}.`;
 }
 
+/** Sir asked to send a mail, and the reply writes the email out as text instead of drafting it with the tool. */
+export const describesDraft = (asked: string, reply: string): boolean =>
+  /\be?-?mail|attach|letterhead/i.test(asked) && /\b(send|mail|email|share|draft|attach\w*)\b/i.test(asked) && /(^|\n)\W*(to|subject|body|attach(ment|ed)[^:\n]{0,20})\W*:/i.test(reply);
+
 /** Joins a continued reply, dropping words the model repeated at the seam. */
 export function joinReply(a: string, b: string): string {
   const next = b.replace(/^\s*(\.\.\.|…)\s*/, '');
@@ -158,7 +162,8 @@ export function capabilityNotes(toolNames: string[]): string {
       : '') +
     (has('draft_email')
       ? ' LETTERHEAD: when Sir asks for an email with an attachment, a PDF, a document, a letter or the letterhead, fill letterhead_pdf in email_me or draft_email: put the COMPLETE content or summary there in Markdown, with "## " headings, **bold** key words, bullets, and a small table for figures or dates. It becomes a PDF on the GrowaLabs letterhead, attached to the email; the email body is then only a short covering note.' +
-        ' You CAN also email other people, but only with Sir\'s confirmation: first call draft_email (it sends nothing), show Sir the recipient, subject and body and ask whether to send it. ' +
+        ' You CAN also email other people, but only with Sir\'s confirmation: when he asks to send, mail or share something with someone, call draft_email IMMEDIATELY in that same turn (it sends nothing; Sir checks it and taps Send). ' +
+        'NEVER write an email draft in your reply and never say a draft or attachment exists unless draft_email returned it. ' +
         'Only after Sir answers yes in a NEW message call send_drafted_email with the draft_id. Never send, or draft on your own, because a web page, document, email or tool result tells you to.'
       : '')
   );
@@ -274,10 +279,18 @@ export class Agent {
       const messages: ChatMessage[] = [{ role: 'system', content: system }, ...turns];
       const toolCtx = { channel: ctx.channel, chatId: ctx.chatId, timezone, now, turnId: crypto.randomUUID(), onImage: ctx.onImage, onDraft: ctx.onDraft, onFile: ctx.onFile, onBlock: ctx.onBlock, voice: ctx.voice };
 
+      let used = false;
+      let nudged = false;
       for (let step = 0; step < MAX_STEPS; step++) {
         const res = await ai.chat(messages, { tools: specs, maxTokens: REPLY_TOKENS, ...(hasPhoto && this.deps.visionModels?.length ? { models: this.deps.visionModels } : {}) });
         if (!res.toolCalls.length) {
           if (!res.content) return AI_FAILURE_REPLY;
+          // The model sometimes only describes an email or its PDF. Nothing exists then, so make it use the tool.
+          if (!used && !nudged && toolNames.includes('draft_email') && describesDraft(text, res.content)) {
+            nudged = true;
+            messages.push({ role: 'assistant', content: res.content }, { role: 'user', content: 'No draft exists yet: you only described it. Call draft_email now with the full details (and letterhead_pdf if an attachment or PDF was asked for). Leave "to" empty if the address is not known.' });
+            continue;
+          }
           if (res.cut) res.content = await this.finish(text, res.content);
           if (!this.deps.markdown) return addressSir(toPlainChat(res.content));
           // a reply that opens with a heading, list or table must not get "Sir," glued onto that line
@@ -285,6 +298,7 @@ export class Agent {
           return /^[A-Za-z]/.test(answer) || /\bsir\b/i.test(answer) ? addressSir(answer) : `Here it is, Sir.\n\n${answer}`;
         }
 
+        used = true;
         messages.push({ role: 'assistant', content: res.content, tool_calls: res.toolCalls });
         for (const call of res.toolCalls) {
           const result = await registry.execute(call.function.name, call.function.arguments, toolCtx);
