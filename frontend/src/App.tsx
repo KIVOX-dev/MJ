@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, AudioLines, Bell, BriefcaseBusiness, CalendarClock, Check, Copy, Download, FileText, Menu, MessageSquare, Mic, Paperclip, Pencil, RotateCcw, Settings as Cog, SquarePen, Square, Trash2, UserRound, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowUp, AudioLines, Bell, BriefcaseBusiness, CalendarClock, Check, Copy, Download, FileText, Menu, MessageSquare, Mic, Paperclip, Pencil, RotateCcw, Settings as Cog, SquarePen, Square, Trash2, UserRound, Volume2, X } from 'lucide-react';
 import {
   createSession,
   deleteSession,
@@ -12,6 +12,8 @@ import {
   saveMode,
   saveSettings,
   sendChat,
+  serverAnswered,
+  ApiError,
   transcribeAudio,
   type Mode,
   type Msg,
@@ -70,6 +72,10 @@ export function App() {
   /** The Meetings screen: closed, its start page, or one meeting. */
   const [meetings, setMeetings] = useState<boolean | string>(false);
   const recorder = useRecorder();
+  /** The live server is an older version without Business Mode. */
+  const [bizMissing, setBizMissing] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const blocked = mode === 'business' && bizMissing;
   const [activeId, setActiveId] = useState<string>(() => store.get(activeKey(mode)) || MAIN[mode].id);
   const [chats, setChats] = useState<Record<string, Msg[]>>({});
   const [text, setText] = useState('');
@@ -91,12 +97,14 @@ export function App() {
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const loadedRef = useRef<Set<string>>(new Set());
+  /** Files of the last message, so Retry sends them again. */
+  const lastFiles = useRef<Pending[]>([]);
 
   setImageBase(settings.url); // generated pictures are loaded from the backend
   const messages = chats[activeId] ?? [];
   const active = activeId === MAIN[mode].id ? MAIN[mode] : (sessions.find((s) => s.id === activeId) ?? { id: activeId, title: 'New chat', updatedAt: '' });
   const put = useCallback((id: string, fn: (m: Msg[]) => Msg[]) => setChats((c) => ({ ...c, [id]: fn(c[id] ?? []) })), []);
-  const fail = useCallback((id: string, msg: string) => put(id, (m) => [...m, { id: uid(), role: 'error', text: msg, at: Date.now() }]), [put]);
+  const fail = useCallback((id: string, msg: string) => put(id, (m) => [...m.filter((x) => x.role !== 'error'), { id: uid(), role: 'error', text: msg, at: Date.now() }]), [put]);
 
   // ---- loading ----
   const loadChat = useCallback(
@@ -109,8 +117,9 @@ export function App() {
         setChats((c) => ({ ...c, [id]: rows.map((r, i) => ({ id: `h${id}-${i}`, role: r.role, text: r.text, at: Date.now() - (rows.length - i) * 1000 })) }));
       } catch (e) {
         loadedRef.current.delete(id);
-        setStatus('offline');
-        if (id === 'main' || id === 'business' || (e as Error).message.includes('token')) fail(id, (e as Error).message);
+        setStatus(serverAnswered(e) ? 'online' : 'offline');
+        if (id === 'business' && e instanceof ApiError && e.status === 404) setBizMissing(true);
+        else if (id === 'main' || !serverAnswered(e) || id === 'business' || (e as Error).message.includes('token')) fail(id, (e as Error).message);
         else {
           // a chat that no longer exists on the server: fall back to the main chat
           setActiveId(MAIN[mode].id);
@@ -163,9 +172,25 @@ export function App() {
   useEffect(() => {
     if (!settings.token) return;
     void getMode(settings)
-      .then((r) => r.mode !== store.get(MODE_KEY) && applyMode(r.mode))
-      .catch(() => undefined);
+      .then((r) => {
+        setBizMissing(false);
+        if (r.mode !== (store.get(MODE_KEY) ?? 'personal')) applyMode(r.mode);
+      })
+      .catch((e) => e instanceof ApiError && e.status === 404 && setBizMissing(true));
   }, [settings, applyMode]);
+  /** After the server was updated: look again without reloading the app. */
+  const checkBusiness = async () => {
+    setChecking(true);
+    try {
+      await getMode(settings);
+      setBizMissing(false);
+      void loadChat('business', settings);
+    } catch (e) {
+      setStatus(serverAnswered(e) ? 'online' : 'offline');
+    } finally {
+      setChecking(false);
+    }
+  };
 
   useEffect(() => {
     void loadChat(activeId, settings);
@@ -212,6 +237,7 @@ export function App() {
   };
 
   const newChat = async () => {
+    if (blocked) return setDrawer(false); // an old server would file it under Personal
     // reuse an empty chat instead of piling up blank ones
     const blank = sessions.find((s) => (chats[s.id] ?? []).length === 0 && loadedRef.current.has(s.id));
     if (blank) return select(blank.id);
@@ -251,24 +277,28 @@ export function App() {
 
   // ---- sending ----
   const send = useCallback(
-    async (raw: string, opts: { quiet?: boolean; voice?: boolean } = {}): Promise<string | undefined> => {
+    async (raw: string, opts: { quiet?: boolean; voice?: boolean; retry?: boolean } = {}): Promise<string | undefined> => {
       const q = raw.trim();
-      if ((!q && !files.length) || busy) return undefined;
+      const sending = opts.retry ? lastFiles.current : files;
+      if ((!q && !sending.length) || busy || blocked) return undefined;
       if (!settings.token) {
         setPanel('settings');
         return undefined;
       }
       const sid = activeId;
-      const sending = files;
+      lastFiles.current = sending;
       unlockSpeech(); // runs inside the tap so spoken replies are allowed later
       stopSpeaking();
       setSpeakingId(null);
-      setText('');
+      if (!opts.retry) {
+        setText('');
+        setFiles([]);
+      }
       setBusy(true);
-      setFiles([]);
       setCreating(wantsImage(q));
       put(sid, (m) => [
-        ...m.filter((x) => x.role !== 'error'),
+        // a retry takes the place of the message that failed
+        ...m.filter((x) => x.role !== 'error').filter((x, i, all) => !(opts.retry && i === all.length - 1 && x.role === 'user')),
         { id: uid(), role: 'user', text: q, at: Date.now(), files: sending.length ? sending.map((f) => ({ name: f.name, mime: f.mime, preview: f.preview })) : undefined },
       ]);
       try {
@@ -283,7 +313,7 @@ export function App() {
         if (sid !== 'main' && sid !== 'business') void listSessions(settings, mode).then(setSessions);
         return reply;
       } catch (e) {
-        setStatus('offline');
+        setStatus(serverAnswered(e) ? 'online' : 'offline');
         fail(sid, (e as Error).message);
         return undefined;
       } finally {
@@ -291,7 +321,7 @@ export function App() {
         setCreating(null);
       }
     },
-    [activeId, busy, fail, files, mode, put, settings, speakAll],
+    [activeId, blocked, busy, fail, files, mode, put, settings, speakAll],
   );
 
   // ---- voice input ----
@@ -442,8 +472,17 @@ export function App() {
     }
   };
 
-  const lastUser = useMemo(() => [...messages].reverse().find((m) => m.role === 'user')?.text, [messages]);
-  const empty = messages.length === 0 && !busy;
+  /** The last message, if it was not answered: only that one may be sent again. */
+  const unanswered = useMemo(() => {
+    const last = messages.filter((m) => m.role !== 'error').at(-1);
+    return last?.role === 'user' && !last.id.startsWith('h') ? last : undefined;
+  }, [messages]);
+  const retry = () => {
+    if (unanswered) return void send(unanswered.text, { retry: true });
+    put(activeId, (m) => m.filter((x) => x.role !== 'error'));
+    void loadChat(activeId, settings);
+  };
+  const empty = messages.length === 0 && !busy && !blocked;
 
   return (
     <div className={`app mode-${mode}`}>
@@ -458,14 +497,9 @@ export function App() {
             {status === 'online' ? 'Online' : status === 'offline' ? 'Offline' : 'Connecting'}
           </span>
         </div>
-        {canRecord() && (
+        {canRecord() && !blocked && (
           <button className="icon-btn" aria-label="Voice mode" onClick={() => (unlockSpeech(), setVoiceOpen(true))}>
             <AudioLines size={21} />
-          </button>
-        )}
-        {canSpeak() && (
-          <button className={`icon-btn ${speakAll ? 'on' : ''}`} aria-label={speakAll ? 'Turn off spoken replies' : 'Speak every reply'} aria-pressed={speakAll} onClick={() => toggleSpeakAll()}>
-            {speakAll ? <Volume2 size={21} /> : <VolumeX size={21} />}
           </button>
         )}
         <button className="icon-btn bell" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => setPanel('notifications')}>
@@ -486,7 +520,7 @@ export function App() {
             <BriefcaseBusiness size={16} /> Business
           </button>
         </div>
-        {mode === 'business' && (
+        {mode === 'business' && !blocked && (
           <button className="meet-btn" onClick={() => (settings.token ? setMeetings(true) : setPanel('settings'))}>
             <CalendarClock size={16} /> Meetings
           </button>
@@ -516,6 +550,16 @@ export function App() {
           }
         }}
       >
+        {blocked && (
+          <section className="hello">
+            <img src="/logo.png" alt="" width={64} height={64} />
+            <h2>Business Mode is not live yet</h2>
+            <p>The MJ server needs its latest update before business chats and meetings work. Personal Mode works as usual.</p>
+            <button className="soft-btn" disabled={checking} onClick={() => void checkBusiness()}>
+              <RotateCcw size={16} /> {checking ? 'Checking...' : 'Check again'}
+            </button>
+          </section>
+        )}
         {empty && (
           <section className="hello">
             <img src="/logo.png" alt="" width={64} height={64} />
@@ -531,7 +575,7 @@ export function App() {
           </section>
         )}
 
-        {messages.map((m) =>
+        {!blocked && messages.map((m) =>
           m.role === 'assistant' ? (
             <div key={m.id} className="row ai">
               <img className="avatar" src="/logo.png" alt="" width={28} height={28} />
@@ -576,9 +620,9 @@ export function App() {
             <div key={m.id} className="row ai">
               <div className="bubble err" role="alert">
                 {m.text}
-                {lastUser && (
+                {(unanswered || !loadedRef.current.has(activeId)) && (
                   <div>
-                    <button className="retry" onClick={() => void send(lastUser)}>
+                    <button className="retry" disabled={busy} onClick={retry}>
                       <RotateCcw size={14} /> Retry
                     </button>
                   </div>
@@ -659,7 +703,7 @@ export function App() {
         ) : (
           <div className="pill-input">
             <input ref={fileRef} type="file" hidden multiple accept="image/*,application/pdf,text/plain,.pdf,.txt" onChange={(e) => void addFiles(e.target.files)} />
-            <button type="button" className="attach" aria-label="Attach photos or files" disabled={busy || transcribing || files.length >= MAX_FILES} onClick={() => fileRef.current?.click()}>
+            <button type="button" className="attach" aria-label="Attach photos or files" disabled={busy || blocked || transcribing || files.length >= MAX_FILES} onClick={() => fileRef.current?.click()}>
               <Paperclip size={20} />
             </button>
             <textarea
@@ -667,18 +711,18 @@ export function App() {
               rows={1}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder={transcribing ? 'Transcribing...' : mode === 'business' ? 'Message MJ about GrowaLabs' : 'Message MJ'}
+              placeholder={transcribing ? 'Transcribing...' : mode === 'business' ? 'Ask about GrowaLabs' : 'Message MJ'}
               enterKeyHint="send"
               autoComplete="off"
               aria-label="Message"
-              disabled={transcribing}
+              disabled={transcribing || blocked}
             />
             {text.trim() || files.length > 0 || !canRecord() ? (
               <button className="send" type="submit" disabled={(!text.trim() && !files.length) || busy} aria-label="Send">
                 <ArrowUp size={20} />
               </button>
             ) : (
-              <button type="button" className="send mic" disabled={busy || transcribing} aria-label="Record a voice message" onClick={() => void beginRecording()}>
+              <button type="button" className="send mic" disabled={busy || blocked || transcribing} aria-label="Record a voice message" onClick={() => void beginRecording()}>
                 <Mic size={20} />
               </button>
             )}
@@ -717,7 +761,7 @@ export function App() {
             <button className="new-chat" onClick={() => void newChat()}>
               <SquarePen size={18} /> New chat
             </button>
-            {mode === 'business' && (
+            {mode === 'business' && !blocked && (
               <button
                 className="new-chat"
                 onClick={() => {

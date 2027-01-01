@@ -65,6 +65,24 @@ export function saveSettings(s: Settings): void {
   }
 }
 
+/** status 0 means that the server could not be reached at all. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+/** Did the server itself answer (even with an error)? Then the app is not offline. */
+export const serverAnswered = (e: unknown) => e instanceof ApiError && e.status > 0 && ![502, 504].includes(e.status);
+
+/** Codes the server uses, in words. */
+const CODES: Record<string, string> = {
+  unknown_session: 'This chat is not on the server. Please open another chat or start a new one.',
+  not_found: 'The server does not have this feature yet. It may need an update.',
+};
+
 export async function call<T>(s: Settings, path: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {
@@ -73,16 +91,17 @@ export async function call<T>(s: Settings, path: string, init: RequestInit = {})
       headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}), Authorization: `Bearer ${s.token}` },
     });
   } catch {
-    throw new Error('Cannot reach the server. Check your connection and the backend URL.');
+    throw new ApiError('Cannot reach the server. Check your connection and the backend URL.', 0);
   }
-  if (res.status === 401) throw new Error('The access token was not accepted. Check it in Settings.');
-  if (res.status === 429) throw new Error('Too many requests. Please wait a moment.');
-  if (res.status === 503) throw new Error('That feature is not switched on at the server yet.');
+  if (res.status === 401) throw new ApiError('The access token was not accepted. Check it in Settings.', 401);
+  if (res.status === 429) throw new ApiError('Too many requests. Please wait a moment.', 429);
+  if (res.status === 503) throw new ApiError('That feature is not switched on at the server yet.', 503);
   if (res.status === 400 || res.status === 404 || res.status === 409) {
     const j = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(j.error && j.error.length < 300 ? j.error : 'That request was not accepted.');
+    const code = j.error && /^[a-z]+(_[a-z]+)*$/.test(j.error);
+    throw new ApiError((code ? CODES[j.error!] : j.error && j.error.length < 300 ? j.error : undefined) ?? 'That request was not accepted.', res.status);
   }
-  if (!res.ok) throw new Error(`The server had a problem (${res.status}). Please try again.`);
+  if (!res.ok) throw new ApiError(`The server had a problem (${res.status}). Please try again.`, res.status);
   return (await res.json()) as T;
 }
 
@@ -120,7 +139,15 @@ export const renameSession = (s: Settings, id: string, title: string) => call<{ 
 export const deleteSession = (s: Settings, id: string) => call<{ ok: boolean }>(s, `/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
 // ---- mode ----
-export const getMode = (s: Settings) => call<{ mode: Mode }>(s, '/api/mode');
+/** The selected mode, or null when the server is an older version without Business Mode. */
+export const getMode = (s: Settings) =>
+  call<{ mode: Mode }>(s, '/api/mode').then(
+    (r) => r.mode,
+    (e: Error) => {
+      if (e.message === 'not_found') return null;
+      throw e;
+    },
+  );
 export const saveMode = (s: Settings, mode: Mode) => call<{ mode: Mode }>(s, '/api/mode', { method: 'PUT', body: JSON.stringify({ mode }) });
 
 // ---- voice ----

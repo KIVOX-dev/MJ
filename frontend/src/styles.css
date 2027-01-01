@@ -24,8 +24,8 @@ h1, h2, h3, h4, h5, p { margin: 0; }
 .icon-btn { width: 44px; height: 44px; border-radius: 12px; border: 0; background: transparent; display: grid; place-items: center; color: var(--text); position: relative; flex: none; }
 .icon-btn:active { background: var(--surface); }
 .icon-btn.on { color: var(--accent); }
-.badge { position: absolute; top: 5px; right: 4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--rose); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
-.badge.inline { position: static; margin-left: auto; }
+.badge { position: absolute; top: 2px; right: 0; box-shadow: 0 0 0 2px var(--bg); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--rose); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.badge.inline { position: static; box-shadow: none; margin-left: auto; }
 
 /* ---- messages ---- */
 .stream { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 16px 10px; display: flex; flex-direction: column; gap: 18px; -webkit-overflow-scrolling: touch; }
@@ -72,8 +72,8 @@ h1, h2, h3, h4, h5, p { margin: 0; }
 /* ---- composer ---- */
 .composer { padding: 6px 12px calc(env(safe-area-inset-bottom) + 10px); background: var(--bg); }
 .pill-input { display: flex; align-items: flex-end; gap: 6px; background: var(--surface); border-radius: 26px; padding: 6px 6px 6px 18px; min-height: 52px; }
-.pill-input textarea { flex: 1; resize: none; border: 0; background: transparent; padding: 9px 0; font-size: 16px; line-height: 1.4; max-height: 140px; outline: none; }
-.pill-input textarea::placeholder { color: var(--muted); }
+.pill-input textarea { flex: 1; min-width: 0; resize: none; border: 0; background: transparent; padding: 9px 0; font-size: 16px; line-height: 1.4; max-height: 140px; outline: none; }
+.pill-input textarea::placeholder { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .send { width: 40px; height: 40px; flex: none; border: 0; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--text); }
 .send.mic { background: var(--accent); }
 .send:disabled { opacity: .3; }
